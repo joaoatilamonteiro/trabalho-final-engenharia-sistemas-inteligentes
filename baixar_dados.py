@@ -1,5 +1,6 @@
+#!/usr/bin/env python3
 """
-Modulo 1 captura de todos os dados
+Modulo 1 (dados) - Previsao da bandeira tarifaria.
 
 Baixa TODOS os datasets do projeto e monta a tabela de modelagem.
 
@@ -8,12 +9,37 @@ Baixa TODOS os datasets do projeto e monta a tabela de modelagem.
   ONS    - EAR diaria por subsistema, 2015 ate o ano atual
   ONS    - ENA diaria por subsistema (afluencia: agua que chega aos reservatorios)
   ONS    - carga de energia diaria
+  CCEE   - PLD media mensal por submercado (preco da energia no curto prazo)
+  CCEE   - geracao horaria por submercado -> GSF aproximado (ver nota abaixo)
 
 Uso:
     pip install pandas requests
-    python baixar_dados.py                  # baixa tudo e monta a tabela
+    python baixar_dados.py                  # baixa tudo e monta as tabelas
     python baixar_dados.py --sem-extras     # so ANEEL + EAR (versao minima)
+    python baixar_dados.py --sem-gsf        # tudo, menos o GSF
+    python baixar_dados.py --gsf-lag 3      # GSF defasado em 3 meses (padrao: 2)
     python baixar_dados.py --pular-download # remonta a partir de dados/raw
+
+ROBUSTEZ DOS DOWNLOADS
+  - Erros sao classificados: bloqueado (403), nao_encontrado (404), limite (429),
+    servidor (5xx), rede, conteudo (veio HTML em vez de CSV) e robots.
+    So 5xx, 429 e falhas de rede sao repetidos (com espera crescente); 403 e 404 nao.
+  - CCEE: tenta 1) link direto, 2) link lido da pagina publica do conjunto (raspagem),
+    3) datastore dump. Respeita o robots.txt, espera 1s entre pedidos e, depois do
+    primeiro 403 de um servidor, para de insistir nele. O script NAO tenta burlar
+    bloqueios (sem disfarce de navegador, proxies ou captcha).
+  - Se um download falhar mas existir copia local, usa a copia e avisa.
+  - Se a CCEE bloquear, o script imprime os links: baixe pelo navegador, salve em
+    dados/raw/pld/ ou dados/raw/gsf/ e rode com --pular-download.
+  - Arquivos invalidos (HTML salvo como .csv, colunas inesperadas) sao ignorados com aviso.
+  - dados/relatorio_download.json registra o que foi tentado e o resultado.
+
+NOTA sobre o GSF: a CCEE nao publica a serie do GSF pronta. Aqui ele e CALCULADO
+como  soma(GERACAO_MRE) / soma(GARANTIA_FISICA_SAZONALIZADA_MRE)  por mes, a partir
+da geracao horaria por submercado. E uma aproximacao do fator de ajuste do MRE, e
+esses arquivos so existem para poucos anos (nao desde 2015). Por isso o GSF fica
+em uma tabela separada. A CCEE contabiliza com atraso: confira a data de
+atualizacao dos arquivos e ajuste --gsf-lag.
 
 Saidas:
     ./dados/                       PASTA com todos os arquivos
@@ -21,27 +47,41 @@ Saidas:
         raw/ear/*.csv
         raw/ena/*.csv
         raw/carga/*.csv
+        raw/pld/*.csv
+        raw/gsf/*.csv
         bandeiras_mensal.csv
         ear_mensal.csv
         extras_mensal.csv          ENA e carga agregadas por mes e subsistema
-    ./dataset_modelagem.csv        TABELA PRONTA (pasta acima de dados/):
-                                   1 linha por mes ALVO; features do mes anterior
+    ./dataset_modelagem.csv        TABELA PRONTA (pasta acima de dados/), 2015 em diante:
+                                   ANEEL + EAR + ENA + carga + PLD
+    ./dataset_modelagem_gsf.csv    mesma tabela + GSF, so nos meses em que o GSF existe
+                                   (1 linha por mes ALVO; features defasadas)
 
 Fontes (citar no README): ANEEL Dados Abertos (licenca ODbL);
-ONS Dados Abertos (Creative Commons Atribuicao, CC-BY 4.0).
+ONS Dados Abertos (Creative Commons Atribuicao, CC-BY 4.0);
+CCEE Dados Abertos (CC-BY 4.0).
 """
 import argparse
+import json
 import re
 import sys
 import time
+import urllib.parse
+import urllib.robotparser
 import xml.etree.ElementTree as ET
 from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pandas as pd
 import requests
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (trabalho academico - previsao bandeira tarifaria)"}
+HEADERS = {
+    # identifica o script de forma honesta (nao finge ser um navegador)
+    "User-Agent": "Mozilla/5.0 (compatible; TrabalhoUFC-BandeiraTarifaria/1.0; projeto academico CK0444)",
+    "Accept": "text/csv,text/html;q=0.9,application/json;q=0.8,*/*;q=0.5",
+    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5",
+}
 
 ANEEL_ACIONAMENTO_URL = (
     "https://dadosabertos.aneel.gov.br/dataset/7f43a020-6dc5-44b8-80b4-d97eaa94436c/"
@@ -55,6 +95,30 @@ ONS_BUCKET = "https://ons-aws-prod-opendata.s3.amazonaws.com"
 ONS_EAR_URL = ONS_BUCKET + "/dataset/ear_subsistema_di/EAR_DIARIO_SUBSISTEMA_{ano}.csv"
 S3_NS = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
 
+# CCEE Dados Abertos (CKAN)
+CCEE = "https://dadosabertos.ccee.org.br"
+CCEE_PACOTES = {"pld": "pld_media_mensal", "gsf": "geracao_horaria_submercado"}
+# arquivos vistos nas paginas do portal: nome -> (id do recurso, link direto de download)
+# (usados quando a API CKAN falha; o link direto e o mesmo botao "download" da pagina)
+_PDA = "https://pda-download.ccee.org.br/{}/content"
+CCEE_FALLBACK = {
+    "pld": {
+        "2001_2020": ("a6ac9621-6c2f-48b7-9d72-c4564abfd7c2", _PDA.format("f0XoqvKpQGyTE_eXw1LJvw")),
+        "2021": ("cca2e61a-1621-4ff9-984d-78241c486b1e", _PDA.format("n84EY5RxSDuxbn3ijIEzog")),
+        "2022": ("12cd1ea2-e998-4098-9dac-fe8c2bcaf01f", _PDA.format("luZm_3f4QZawp493rQcUng")),
+        "2023": ("bafe8615-e5f6-4d25-9a18-19b668c97cec", _PDA.format("FFP3SAqERlyCt8YYPRNoKA")),
+        "2024": ("65b8a3e4-f5e9-4ea5-9566-1a7b38c70001", _PDA.format("d27b5AyUSGmBvg8kv9roxw")),
+        "2025": ("9b9a4ae6-3db4-48f8-8130-ffa229835f7a", _PDA.format("PAZD3cb-QK60HeSTuv5h8Q")),
+        "2026": ("e3a256cd-3580-49ae-a843-5a0c3d4eabb9", _PDA.format("NMaqaxA6T-ujInbyFlyN3Q")),
+    },
+    "gsf": {
+        "2023": ("18c785e6-ecb3-465c-af55-77dc9a374f95", _PDA.format("SJXRdLFqSYiTmSX8YzHbLA")),
+        "2024": ("9d619679-62fc-4afd-b725-ee63c5d511d8", _PDA.format("iiVaz98aQzGRVft9N8e3DQ")),
+        "2025": ("eeafc24a-97de-4e34-805b-bf5fc8146be2", _PDA.format("fyQy6eXzQWS3pByWrHEPOg")),
+        "2026": ("4ff8ad16-93fa-4bf2-a7f3-03f23132fb38", _PDA.format("vP-l5W6lRBGA4Eys2Ruj8w")),
+    },
+}
+
 # datasets extras do ONS, descobertos pelo nome da pasta no bucket
 EXTRAS = {
     "ena":   {"regex": r"(^|[_/])ena([_/]|$).*subsistema|ena_subsistema", "excluir": ("mensal",)},
@@ -64,23 +128,115 @@ EXTRAS = {
 COLS_EAR = ["id_subsistema", "ear_data", "ear_verif_subsistema_percentual"]
 
 
+# --------------------------------------------------------------------------
+# rede: erros classificados, raspagem educada da pagina e relatorio
+# --------------------------------------------------------------------------
+class FalhaDownload(Exception):
+    """tipo: bloqueado (403), nao_encontrado (404), limite (429), servidor (5xx),
+    rede (timeout/conexao), conteudo (veio HTML em vez de CSV), robots (robots.txt proibe)."""
 
-# rede
-def http_get(url, tentativas=3, **kw):
+    def __init__(self, tipo, url, status=None, detalhe=""):
+        self.tipo, self.url, self.status, self.detalhe = tipo, url, status, detalhe
+        msg = tipo + (f" (HTTP {status})" if status else "") + (f": {detalhe}" if detalhe else "")
+        super().__init__(f"{msg} - {url[:90]}")
+
+
+_sessao = requests.Session()
+_sessao.headers.update(HEADERS)
+RELATORIO = []          # um registro por tentativa; resumido no fim da execucao
+
+
+def registrar(fonte, arquivo, resultado, etapa="", detalhe=""):
+    RELATORIO.append({"fonte": fonte, "arquivo": arquivo, "resultado": resultado,
+                      "etapa": etapa, "detalhe": str(detalhe)[:300]})
+
+
+def _tipo_http(status):
+    if status == 403:
+        return "bloqueado"
+    if status == 404:
+        return "nao_encontrado"
+    if status == 429:
+        return "limite"
+    return "servidor" if status >= 500 else "http"
+
+
+def http_get(url, tentativas=3, referer=None, pausa=0.0, **kw):
+    """GET com tratamento de erro. Repete so o que faz sentido repetir (5xx, 429, rede).
+    403 e 404 nao sao repetidos: insistir num bloqueio so piora a situacao."""
+    cab = {"Referer": referer} if referer else {}
     ultimo = None
     for i in range(tentativas):
+        if pausa:
+            time.sleep(pausa)
+        espera = 2 * (2 ** i)
         try:
-            r = requests.get(url, headers=HEADERS, timeout=180, **kw)
-            r.raise_for_status()
-            return r
+            r = _sessao.get(url, headers=cab, timeout=180, **kw)
         except requests.RequestException as e:
-            ultimo = e
-            time.sleep(2 * (i + 1))
+            ultimo = FalhaDownload("rede", url, detalhe=type(e).__name__)
+        else:
+            if r.status_code < 400:
+                return r
+            tipo = _tipo_http(r.status_code)
+            ultimo = FalhaDownload(tipo, url, r.status_code)
+            if tipo in ("bloqueado", "nao_encontrado", "http"):
+                raise ultimo
+            ra = r.headers.get("Retry-After", "")
+            espera = min(int(ra), 60) if ra.isdigit() else espera
+        if i < tentativas - 1:
+            time.sleep(espera)
     raise ultimo
+
+
+_robots = {}
+
+
+def permitido_por_robots(url):
+    """Respeita o robots.txt do servidor. Sem robots.txt (404/403) = liberado; erro 5xx = bloqueia."""
+    p = urllib.parse.urlparse(url)
+    base = f"{p.scheme}://{p.netloc}"
+    if base not in _robots:
+        rp = urllib.robotparser.RobotFileParser()
+        try:
+            r = _sessao.get(base + "/robots.txt", timeout=20)
+            if r.status_code == 200:
+                rp.parse(r.text.splitlines())
+                _robots[base] = rp
+            elif r.status_code >= 500:
+                _robots[base] = False
+            else:
+                _robots[base] = None
+        except requests.RequestException:
+            _robots[base] = None
+    rp = _robots[base]
+    if rp is None:
+        return True
+    return False if rp is False else rp.can_fetch(HEADERS["User-Agent"], url)
+
+
+_hosts_bloqueados = set()
+
+
+def _ccee_get(url, referer=None, **kw):
+    """GET educado: respeita o robots.txt, espera entre pedidos e, depois do primeiro 403
+    de um servidor, para de insistir nele durante esta execucao."""
+    host = urllib.parse.urlparse(url).netloc
+    if host in _hosts_bloqueados:
+        raise FalhaDownload("bloqueado", url, detalhe="servidor ja recusou nesta execucao; nao insisto")
+    if not permitido_por_robots(url):
+        raise FalhaDownload("robots", url, detalhe="o robots.txt do servidor nao permite")
+    try:
+        return http_get(url, referer=referer, pausa=1.0, **kw)
+    except FalhaDownload as e:
+        if e.tipo == "bloqueado":
+            _hosts_bloqueados.add(host)
+        raise
 
 
 def salvar_csv(conteudo: bytes, destino: Path):
     """Grava so se parecer CSV (e nao uma pagina HTML de erro)."""
+    if not conteudo.strip():
+        raise ValueError("resposta vazia")
     if conteudo.lstrip()[:1] == b"<":
         raise ValueError("a resposta parece HTML, nao CSV")
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -89,6 +245,57 @@ def salvar_csv(conteudo: bytes, destino: Path):
     tmp.replace(destino)
 
 
+def baixar_para(url, destino, fonte, nome, etapa, referer=None, getter=None):
+    """Baixa url -> destino. Devolve True/False, registra no relatorio e NUNCA levanta."""
+    getter = getter or http_get
+    try:
+        salvar_csv(getter(url, referer=referer).content, destino)
+    except (FalhaDownload, ValueError, OSError) as e:
+        registrar(fonte, nome, "falha", etapa, e)
+        print(f"   falhou [{etapa}]: {e}")
+        return False
+    registrar(fonte, nome, "ok", etapa)
+    return True
+
+
+class _ParserRecursos(HTMLParser):
+    """Le a pagina de um conjunto CKAN e associa o nome de cada recurso ao seu link de download.
+    Estrutura esperada: <a href='.../resource/<id>' title='<nome>'> seguido de
+    <a href='https://pda-download.ccee.org.br/<token>/content'>."""
+
+    def __init__(self):
+        super().__init__()
+        self.nome, self.links = None, {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        a = dict(attrs)
+        href, title = a.get("href") or "", a.get("title") or ""
+        if "/resource/" in href and title:
+            self.nome = title.strip()
+        elif "pda-download" in href and self.nome:
+            self.links.setdefault(self.nome, href)
+
+
+def raspar_links_ccee(pacote):
+    """Abre a pagina publica do conjunto e le os links de download que ela oferece."""
+    url = f"{CCEE}/dataset/{pacote}"
+    try:
+        html = _ccee_get(url, referer=CCEE + "/dataset/").text
+    except FalhaDownload as e:
+        registrar("ccee", pacote, "falha", "raspar pagina", e)
+        print(f"   nao consegui abrir a pagina do conjunto: {e}")
+        return {}
+    p = _ParserRecursos()
+    p.feed(html)
+    registrar("ccee", pacote, "ok", "raspar pagina", f"{len(p.links)} links")
+    return p.links
+
+
+# --------------------------------------------------------------------------
+# listagem do bucket do ONS
+# --------------------------------------------------------------------------
 def _s3_list(prefixo, delimiter=None):
     itens, pastas, token = [], [], None
     while True:
@@ -117,35 +324,46 @@ def descobrir_pasta(regex, excluir=()):
     return cand[0]
 
 
-#downloads
+# --------------------------------------------------------------------------
+# downloads por fonte (todos tolerantes a falha: usam copia local se existir)
+# --------------------------------------------------------------------------
+_ckan_cache = {}
+
+
+def _recursos_aneel():
+    if "r" not in _ckan_cache:
+        try:
+            _ckan_cache["r"] = http_get(ANEEL_CKAN).json()["result"]["resources"]
+        except (FalhaDownload, ValueError, KeyError) as e:
+            print(f"   (API CKAN da ANEEL indisponivel: {e})")
+            _ckan_cache["r"] = []
+    return _ckan_cache["r"]
+
+
 def baixar_aneel(dest: Path):
     pasta = dest / "raw" / "aneel"
     alvo = pasta / "bandeira-tarifaria-acionamento.csv"
     print("[baixando] ANEEL - acionamento das bandeiras ...")
-    try:
-        salvar_csv(http_get(ANEEL_ACIONAMENTO_URL).content, alvo)
-    except Exception as e:
-        print(f"   link direto falhou ({e}); tentando pela API CKAN ...")
-        recursos = http_get(ANEEL_CKAN).json()["result"]["resources"]
-        cand = [r for r in recursos
+    ok = baixar_para(ANEEL_ACIONAMENTO_URL, alvo, "aneel", alvo.name, "link direto")
+    if not ok:
+        cand = [r for r in _recursos_aneel()
                 if "acionamento" in (r.get("url", "") + r.get("name", "")).lower()
                 and r.get("url", "").lower().endswith(".csv")]
-        if not cand:
-            sys.exit("Nao achei o CSV de acionamento da ANEEL. "
-                     f"Baixe manualmente e salve em {alvo}")
-        salvar_csv(http_get(cand[0]["url"]).content, alvo)
-
-    # demais arquivos do conjunto (nao precisa de vdd)
-    try:
-        recursos = http_get(ANEEL_CKAN).json()["result"]["resources"]
-        for r in recursos:
-            url = r.get("url", "")
-            nome = url.rsplit("/", 1)[-1]
-            if url.lower().endswith(".csv") and nome != alvo.name:
-                print(f"[baixando] ANEEL - {nome} ...")
-                salvar_csv(http_get(url).content, pasta / nome)
-    except Exception as e:
-        print(f"   (aviso) nao baixei os demais arquivos da ANEEL: {e}")
+        if cand:
+            ok = baixar_para(cand[0]["url"], alvo, "aneel", alvo.name, "API CKAN")
+    if not ok:
+        if alvo.exists():
+            print(f"   [aviso] usando copia LOCAL de {alvo.name} (pode estar desatualizada)")
+            registrar("aneel", alvo.name, "copia_local")
+        else:
+            sys.exit("Nao consegui o CSV de acionamento da ANEEL. Baixe pelo navegador em "
+                     f"{ANEEL_ACIONAMENTO_URL} e salve em {alvo}")
+    for r in _recursos_aneel():                       # demais arquivos do conjunto (opcionais)
+        url = r.get("url", "")
+        nome = url.rsplit("/", 1)[-1]
+        if url.lower().endswith(".csv") and nome != alvo.name:
+            print(f"[baixando] ANEEL - {nome} ...")
+            baixar_para(url, pasta / nome, "aneel", nome, "extra")
     return alvo
 
 
@@ -164,23 +382,26 @@ def baixar_ear(dest: Path, ano_ini, ano_fim):
             arquivos.append(arq)
             continue
         print(f"[baixando] EAR {ano} ...")
-        try:
-            salvar_csv(http_get(ONS_EAR_URL.format(ano=ano)).content, arq)
-        except Exception as e:
-            print(f"   padrao direto falhou ({e}); procurando no bucket ...")
+        ok = baixar_para(ONS_EAR_URL.format(ano=ano), arq, "ons/ear", arq.name, "padrao direto")
+        if not ok:
             try:
                 if listagem is None:
                     listagem, _ = _s3_list("dataset/ear_subsistema_di/")
                 chave = next((k for k in listagem if _ano(k.rsplit('/', 1)[-1]) == ano
                               and k.lower().endswith(".csv")), None)
-                if not chave:
-                    raise FileNotFoundError("sem arquivo desse ano no bucket")
-                salvar_csv(http_get(f"{ONS_BUCKET}/{chave}").content, arq)
-            except Exception as e2:
-                print(f"   FALHOU EAR {ano}: {e2}")
-                falhas.append(ano)
-                continue
-        arquivos.append(arq)
+                if chave:
+                    ok = baixar_para(f"{ONS_BUCKET}/{chave}", arq, "ons/ear", arq.name,
+                                     "listagem do bucket")
+            except FalhaDownload as e:
+                registrar("ons/ear", arq.name, "falha", "listagem do bucket", e)
+        if ok:
+            arquivos.append(arq)
+        elif arq.exists():
+            print(f"   [aviso] usando copia LOCAL de {arq.name} (pode estar desatualizada)")
+            registrar("ons/ear", arq.name, "copia_local")
+            arquivos.append(arq)
+        else:
+            falhas.append(ano)
     if falhas:
         print(f"\nATENCAO: EAR sem arquivo para {falhas}. Baixe em "
               f"https://dados.ons.org.br/dataset/ear-diario-por-subsistema "
@@ -190,15 +411,19 @@ def baixar_ear(dest: Path, ano_ini, ano_fim):
 
 def baixar_extra(nome, dest: Path, ano_ini, ano_fim):
     cfg = EXTRAS[nome]
-    prefixo = descobrir_pasta(cfg["regex"], cfg["excluir"])
-    if not prefixo:
-        print(f"[aviso] {nome.upper()}: nao achei a pasta no bucket do ONS. "
-              f"Procure no portal https://dados.ons.org.br e salve os CSVs em "
-              f"{dest / 'raw' / nome}")
-        return []
-    print(f"[{nome.upper()}] pasta encontrada: {prefixo}")
-    chaves, _ = _s3_list(prefixo)
     pasta = dest / "raw" / nome
+    local = sorted(pasta.glob("*.csv"))
+    try:
+        prefixo = descobrir_pasta(cfg["regex"], cfg["excluir"])
+        if not prefixo:
+            raise FalhaDownload("nao_encontrado", ONS_BUCKET, detalhe="pasta nao achada no bucket")
+        chaves, _ = _s3_list(prefixo)
+    except FalhaDownload as e:
+        registrar(f"ons/{nome}", nome, "falha", "descoberta", e)
+        print(f"[aviso] {nome.upper()}: nao consegui listar o bucket do ONS ({e}). "
+              f"{'Usando arquivos locais.' if local else 'Sem arquivos locais; baixe pelo portal https://dados.ons.org.br e salve em ' + str(pasta)}")
+        return local
+    print(f"[{nome.upper()}] pasta encontrada: {prefixo}")
     saida = []
     for chave in sorted(chaves):
         if not chave.lower().endswith(".csv"):
@@ -210,16 +435,143 @@ def baixar_extra(nome, dest: Path, ano_ini, ano_fim):
         arq = pasta / base
         if arq.exists() and ano is not None and ano < date.today().year:
             print(f"[ok] {base} ja existe")
-        else:
-            print(f"[baixando] {base} ...")
-            salvar_csv(http_get(f"{ONS_BUCKET}/{chave}").content, arq)
-        saida.append(arq)
+            saida.append(arq)
+            continue
+        print(f"[baixando] {base} ...")
+        if baixar_para(f"{ONS_BUCKET}/{chave}", arq, f"ons/{nome}", base, "bucket"):
+            saida.append(arq)
+        elif arq.exists():
+            print(f"   [aviso] usando copia LOCAL de {base} (pode estar desatualizada)")
+            registrar(f"ons/{nome}", base, "copia_local")
+            saida.append(arq)
     if not saida:
-        print(f"[aviso] {nome.upper()}: nenhum CSV no intervalo de anos.")
+        print(f"[aviso] {nome.upper()}: nenhum CSV obtido no intervalo de anos.")
     return saida
 
 
+def baixar_ccee(chave, dest: Path, ano_ini):
+    """PLD e geracao horaria (GSF) na CCEE.
+    Ordem das tentativas, da que faz menos requisicoes para a que faz mais:
+      1) link direto conhecido; 2) link raspado da pagina publica do conjunto;
+      3) 'datastore dump' do CKAN. Se tudo falhar, mostra o link para baixar pelo navegador.
+    Arquivos que voce salvar a mao na pasta raw/<chave>/ tambem sao usados."""
+    pasta = dest / "raw" / chave
+    pacote = CCEE_PACOTES[chave]
+    pagina = f"{CCEE}/dataset/{pacote}"
+    fonte = f"ccee/{chave}"
+    conhecidos = {f"{pacote}_{k}": (rid, durl) for k, (rid, durl) in CCEE_FALLBACK[chave].items()}
+    descoberto, pendentes = None, []
+
+    def anos_de(nome):
+        return [int(a) for a in re.findall(r"(?:19|20)\d{2}", nome)]
+
+    for nome, (rid, durl) in conhecidos.items():
+        anos = anos_de(nome)
+        if anos and max(anos) < ano_ini:
+            continue
+        arq = pasta / f"{nome}.csv"
+        if arq.exists() and anos and max(anos) < date.today().year:
+            print(f"[ok] {nome} ja existe")
+            continue
+        print(f"[baixando] CCEE {nome} ...")
+        ok = baixar_para(durl, arq, fonte, nome, "link direto", referer=pagina, getter=_ccee_get)
+        if not ok:
+            if descoberto is None:
+                descoberto = raspar_links_ccee(pacote)
+            novo = descoberto.get(nome)
+            if novo and novo != durl:
+                ok = baixar_para(novo, arq, fonte, nome, "link raspado da pagina",
+                                 referer=pagina, getter=_ccee_get)
+        if not ok:
+            ok = baixar_para(f"{CCEE}/datastore/dump/{rid}?bom=True", arq, fonte, nome,
+                             "datastore dump", referer=pagina, getter=_ccee_get)
+        if not ok:
+            if arq.exists():
+                print(f"   [aviso] usando copia LOCAL de {arq.name} (pode estar desatualizada)")
+                registrar(fonte, nome, "copia_local")
+            else:
+                pendentes.append((nome, durl, arq))
+
+    # recursos novos que a pagina lista e nao estao na nossa tabela (ex.: ano seguinte)
+    for nome, url in (descoberto or {}).items():
+        anos = anos_de(nome)
+        if nome in conhecidos or not nome.startswith(pacote) or (anos and max(anos) < ano_ini):
+            continue
+        print(f"[baixando] CCEE {nome} (novo na pagina) ...")
+        baixar_para(url, pasta / f"{nome}.csv", fonte, nome, "link raspado da pagina",
+                    referer=pagina, getter=_ccee_get)
+
+    if pendentes:
+        print(f"\n[ACAO MANUAL] {chave.upper()}: a CCEE nao liberou o download automatico de "
+              f"{len(pendentes)} arquivo(s). O script nao tenta contornar bloqueios.")
+        print("Abra cada link no navegador e salve o arquivo na pasta indicada:")
+        for nome, url, arq in pendentes:
+            print(f"  - {nome}: {url}\n      salvar em: {arq}")
+        print("Depois rode:  python baixar_dados.py --pular-download\n")
+    return sorted(pasta.glob("*.csv"))       # inclui os que voce salvou a mao
+
+
+# --------------------------------------------------------------------------
+# validacao dos arquivos brutos e relatorio
+# --------------------------------------------------------------------------
+_EXIGE = {
+    "ear": lambda c: {x.upper() for x in COLS_EAR} <= c,
+    "pld": lambda c: (any("MES" in x and "REFER" in x for x in c)
+                      and any("SUBMERCADO" in x for x in c) and any("PLD" in x for x in c)),
+    "gsf": lambda c: {"GERACAO_MRE", "GARANTIA_FISICA_SAZONALIZADA_MRE"} <= c
+                     and any("MES" in x and "REFER" in x for x in c),
+}
+
+
+def validar_arquivos(chave, arquivos):
+    """Descarta (com aviso) arquivo ilegivel, vazio ou sem as colunas esperadas
+    (por exemplo, uma pagina HTML salva como .csv sem querer)."""
+    validos = []
+    for a in arquivos:
+        try:
+            cab = None
+            for enc in ("utf-8-sig", "latin-1"):
+                try:
+                    cab = pd.read_csv(a, sep=None, engine="python", encoding=enc, nrows=5)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if cab is None or cab.empty:
+                raise ValueError("arquivo vazio ou ilegivel")
+            cols = {str(c).strip().upper() for c in cab.columns}
+            if chave in _EXIGE and not _EXIGE[chave](cols):
+                raise ValueError(f"colunas inesperadas: {list(cab.columns)[:6]}")
+        except Exception as e:
+            print(f"[aviso] {chave.upper()}: ignorando {Path(a).name} ({e})")
+            registrar(chave, Path(a).name, "invalido", "validacao", e)
+            continue
+        validos.append(a)
+    return validos
+
+
+def resumo_downloads(dest: Path):
+    """Imprime e salva o que deu certo, o que usou copia local e o que ficou pendente."""
+    final = {}
+    for r in RELATORIO:
+        k = (r["fonte"], r["arquivo"])
+        pri = {"ok": 3, "copia_local": 2, "falha": 1, "invalido": 0}.get(r["resultado"], 1)
+        if k not in final or pri > final[k][0]:
+            final[k] = (pri, r)
+    ok = sum(1 for p, r in final.values() if p == 3)
+    local = [k for k, (p, r) in final.items() if p == 2]
+    pend = [(k, r) for k, (p, r) in final.items() if p <= 1 and r["etapa"] != "raspar pagina"]
+    print(f"\n=== DOWNLOADS: {ok} baixados agora, {len(local)} com copia local, "
+          f"{len(pend)} pendentes ===")
+    for (fonte, arq), r in pend:
+        print(f"  pendente: {fonte} / {arq} ({r['resultado']} em '{r['etapa']}': {r['detalhe'][:100]})")
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "relatorio_download.json").write_text(
+        json.dumps(RELATORIO, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
 # leitura e montagem
+# --------------------------------------------------------------------------
 def ler_csv(caminho):
     for enc in ("utf-8-sig", "latin-1"):
         try:
@@ -326,8 +678,78 @@ def montar_extra_mensal(nome, arquivos):
     return wide
 
 
-def montar_dataset(bandeiras, ear, extras):
-    """Uma linha por mes ALVO M. Features usam SO o que se sabe no fim de M-1."""
+_SUB = {"SE": "SE", "SECO": "SE", "SE/CO": "SE", "SUDESTE": "SE", "SUDESTE/CENTRO-OESTE": "SE",
+        "NE": "NE", "NORDESTE": "NE", "N": "N", "NORTE": "N", "S": "S", "SUL": "S"}
+
+
+def _norm_sub(x):
+    x = str(x).strip().upper()
+    if x in _SUB:
+        return _SUB[x]
+    for pref, cod in (("SUDESTE", "SE"), ("NORDESTE", "NE"), ("NORTE", "N"), ("SUL", "S")):
+        if x.startswith(pref):
+            return cod
+    return x
+
+
+def _ler_ccee(arquivos):
+    df = pd.concat([ler_csv(a) for a in arquivos], ignore_index=True)
+    df.columns = [str(c).strip().upper() for c in df.columns]
+    return df
+
+
+def _mes_aaaamm(serie):
+    s = serie.astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+    return pd.to_datetime(s, format="%Y%m", errors="coerce").dt.to_period("M")
+
+
+def montar_pld_mensal(arquivos):
+    """PLD media mensal por submercado (R$/MWh) -> colunas pld_SE, pld_NE, pld_N, pld_S, pld_medio."""
+    df = _ler_ccee(arquivos)
+    c_mes = next(c for c in df.columns if "MES" in c and "REFER" in c)
+    c_sub = next(c for c in df.columns if "SUBMERCADO" in c)
+    c_val = next(c for c in df.columns if "PLD" in c)
+    print(f"   pld: mes='{c_mes}', submercado='{c_sub}', valor='{c_val}'")
+    df["mes"] = _mes_aaaamm(df[c_mes])
+    df["_sub"] = df[c_sub].map(_norm_sub)
+    v = df[c_val]
+    if v.dtype == object:
+        v = pd.to_numeric(v.astype(str).str.replace(",", ".", regex=False), errors="coerce")
+    df["_v"] = v
+    df = df.dropna(subset=["mes", "_v"]).drop_duplicates(["mes", "_sub"], keep="last")
+    wide = df.pivot(index="mes", columns="_sub", values="_v")
+    wide.columns = [f"pld_{c}" for c in wide.columns]
+    wide["pld_medio"] = wide.mean(axis=1)
+    return wide.sort_index()
+
+
+def montar_gsf_mensal(arquivos):
+    """GSF aproximado do SIN = soma(GERACAO_MRE) / soma(GARANTIA_FISICA_SAZONALIZADA_MRE) por mes."""
+    df = _ler_ccee(arquivos).drop_duplicates()
+    c_mes = next(c for c in df.columns if "MES" in c and "REFER" in c)
+    c_ger, c_gf = "GERACAO_MRE", "GARANTIA_FISICA_SAZONALIZADA_MRE"
+    faltam = [c for c in (c_ger, c_gf) if c not in df.columns]
+    if faltam:
+        raise ValueError(f"colunas ausentes {faltam}; encontradas {list(df.columns)}")
+    df["mes"] = _mes_aaaamm(df[c_mes])
+    for c in (c_ger, c_gf):
+        if df[c].dtype == object:
+            df[c] = pd.to_numeric(df[c].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+    g = df.dropna(subset=["mes"]).groupby("mes")[[c_ger, c_gf]].sum(min_count=1)
+    g = g[g[c_gf] > 0]
+    return pd.DataFrame({"gsf_aprox_sin": g[c_ger] / g[c_gf]}).sort_index()
+
+
+def _deslocar(wide, meses, lag):
+    """Coloca em cada mes-alvo M os valores do mes M-lag."""
+    feat = wide.reindex(meses.shift(-lag)).copy()
+    feat.index = meses
+    feat.columns = [f"{c}_m{lag}" for c in feat.columns]
+    return feat
+
+
+def montar_dataset(bandeiras, ear, extras, gsf=None, gsf_lag=2):
+    """Uma linha por mes ALVO M. Features usam SO dados de M-1 (GSF: de M-gsf_lag)."""
     ear_ok = ear[ear["completo"]]
     wide = ear_ok.pivot(index="mes", columns="id_subsistema",
                         values=["ear_fim", "ear_media", "ear_min", "ear_var_mes"])
@@ -336,42 +758,61 @@ def montar_dataset(bandeiras, ear, extras):
         wide = pd.concat([wide] + extras, axis=1)
 
     meses = pd.period_range(bandeiras.mes.min(), bandeiras.mes.max() + 1, freq="M")
-    base = pd.DataFrame({"mes": meses}).merge(bandeiras, on="mes", how="left")
-
-    feat = wide.reindex(meses.shift(-1)).copy()      # busca o mes M-1 ...
-    feat.index = meses                                # ... e rotula como M
-    feat.columns = [c + "_m1" for c in feat.columns]
+    base = pd.DataFrame({"mes": meses}).merge(bandeiras, on="mes", how="left").set_index("mes")
 
     lag = bandeiras.set_index("mes")[["bandeira", "cobranca"]].reindex(meses.shift(-1))
     lag.index = meses
     lag.columns = ["bandeira_m1", "cobranca_m1"]
 
-    out = base.set_index("mes").join(feat).join(lag).reset_index()
+    out = base.join(_deslocar(wide, meses, 1)).join(lag)
+    if gsf is not None:
+        out = out.join(_deslocar(gsf, meses, gsf_lag))
+    out = out.reset_index()
     out["mes_do_ano"] = out["mes"].dt.month
     out["mes"] = out["mes"].astype(str)
     return out
 
 
 # --------------------------------------------------------------------------
+def _cobertura(nome, wide):
+    if wide is None or wide.empty:
+        return f"{nome}: sem dados"
+    return f"{nome}: {wide.index.min()} a {wide.index.max()} ({len(wide)} meses)"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ano-ini", type=int, default=2015)
     ap.add_argument("--ano-fim", type=int, default=date.today().year)
     ap.add_argument("--dest", default="dados")
     ap.add_argument("--sem-extras", action="store_true", help="so ANEEL + EAR")
+    ap.add_argument("--sem-gsf", action="store_true", help="nao usa o GSF")
+    ap.add_argument("--gsf-lag", type=int, default=2, help="defasagem do GSF em meses (padrao 2)")
     ap.add_argument("--pular-download", action="store_true")
     a = ap.parse_args()
     dest = Path(a.dest)
-    nomes_extras = [] if a.sem_extras else list(EXTRAS)
+    onsX = [] if a.sem_extras else list(EXTRAS)
+    usar_pld = not a.sem_extras
+    usar_gsf = not (a.sem_extras or a.sem_gsf)
 
     if a.pular_download:
         f_aneel = dest / "raw/aneel/bandeira-tarifaria-acionamento.csv"
         f_ear = sorted((dest / "raw/ear").glob("*.csv"))
-        f_extra = {n: sorted((dest / "raw" / n).glob("*.csv")) for n in nomes_extras}
+        f_extra = {n: sorted((dest / "raw" / n).glob("*.csv")) for n in onsX}
+        f_pld = sorted((dest / "raw/pld").glob("*.csv")) if usar_pld else []
+        f_gsf = sorted((dest / "raw/gsf").glob("*.csv")) if usar_gsf else []
     else:
         f_aneel = baixar_aneel(dest)
         f_ear = baixar_ear(dest, a.ano_ini, a.ano_fim)
-        f_extra = {n: baixar_extra(n, dest, a.ano_ini, a.ano_fim) for n in nomes_extras}
+        f_extra = {n: baixar_extra(n, dest, a.ano_ini, a.ano_fim) for n in onsX}
+        f_pld = baixar_ccee("pld", dest, a.ano_ini) if usar_pld else []
+        f_gsf = baixar_ccee("gsf", dest, 2000) if usar_gsf else []
+
+    f_ear = validar_arquivos("ear", f_ear)
+    f_extra = {n: validar_arquivos(n, v) for n, v in f_extra.items()}
+    f_pld = validar_arquivos("pld", f_pld)
+    f_gsf = validar_arquivos("gsf", f_gsf)
+    resumo_downloads(dest)
 
     if not f_aneel.exists() or not f_ear:
         sys.exit("Faltam arquivos obrigatorios (ANEEL e EAR) para montar o dataset.")
@@ -385,14 +826,32 @@ def main():
             continue
         try:
             w = montar_extra_mensal(n, arqs)
-        except Exception as e:
+        except Exception as e:                       # um extra com problema nao derruba o resto
             print(f"[aviso] {n.upper()} ignorado: {e}")
             continue
         if w is not None:
             extras.append(w)
             usados.append(n)
 
-    ds = montar_dataset(band, ear, extras)
+    pld = None
+    if f_pld:
+        try:
+            pld = montar_pld_mensal(f_pld)
+            extras.append(pld)
+            usados.append("pld")
+        except Exception as e:
+            print(f"[aviso] PLD ignorado: {e}")
+
+    gsf = None
+    if f_gsf:
+        try:
+            gsf = montar_gsf_mensal(f_gsf)
+        except Exception as e:
+            print(f"[aviso] GSF ignorado: {e}")
+
+    ds_full = montar_dataset(band, ear, extras, gsf=gsf, gsf_lag=a.gsf_lag)
+    col_gsf = [c for c in ds_full.columns if c.startswith("gsf_")]
+    ds = ds_full.drop(columns=col_gsf)               # tabela principal: 2015 em diante, sem GSF
 
     dest.mkdir(parents=True, exist_ok=True)
     band.assign(mes=band.mes.astype(str)).to_csv(dest / "bandeiras_mensal.csv", index=False)
@@ -400,24 +859,47 @@ def main():
     if extras:
         pd.concat(extras, axis=1).reset_index().assign(
             mes=lambda d: d["mes"].astype(str)).to_csv(dest / "extras_mensal.csv", index=False)
-    saida_ds = dest.parent / "dataset_modelagem.csv"
+    if gsf is not None:
+        gsf.reset_index().assign(mes=lambda d: d["mes"].astype(str)).to_csv(
+            dest / "gsf_mensal.csv", index=False)
+
+    saida_ds = dest.parent / "dataset_modelagem.csv"     # pasta acima de dados/
     ds.to_csv(saida_ds, index=False)
 
+    saida_gsf = None
+    ds_gsf = None
+    if col_gsf:
+        ds_gsf = ds_full[ds_full[col_gsf[0]].notna()]
+        saida_gsf = dest.parent / "dataset_modelagem_gsf.csv"
+        ds_gsf.to_csv(saida_gsf, index=False)
+
     treino = ds.dropna(subset=["cobranca"])
-    feats = [c for c in ds.columns if c.endswith("_m1")]
+    feats = [c for c in ds.columns if "_m1" in c and c not in ("bandeira_m1", "cobranca_m1")]
     print("\n=== RESUMO ===")
     print(f"Bandeiras: {len(band)} meses ({band.mes.min()} a {band.mes.max()})")
     print(f"EAR: {ear['mes'].min()} a {ear['mes'].max()}")
     print(f"Extras usados: {usados or 'nenhum'}")
-    print(f"Dataset: {len(ds)} linhas, {len(feats)} colunas de features (_m1), "
+    if pld is not None:
+        print(_cobertura("PLD", pld))
+    if gsf is not None:
+        print(_cobertura("GSF (calculado)", gsf))
+    print(f"Tabela principal: {len(ds)} linhas, {len(feats)} features do mes anterior, "
           f"{len(treino)} linhas com alvo")
     pior = treino[feats].isna().mean().sort_values(ascending=False)
-    if pior.iloc[0] > 0.05:
+    if len(pior) and pior.iloc[0] > 0.05:
         print("Colunas com mais de 5% de vazios (confira):")
         print(pior[pior > 0.05].round(2).to_string())
+    if ds_gsf is not None:
+        alvo_gsf = ds_gsf["cobranca"].notna().sum()
+        print(f"Tabela com GSF (lag {a.gsf_lag}): {len(ds_gsf)} linhas, {alvo_gsf} com alvo "
+              f"({ds_gsf['mes'].min()} a {ds_gsf['mes'].max()})")
+        if alvo_gsf < 40:
+            print("   ATENCAO: poucos meses com GSF; use so como experimento secundario.")
     print(f"Mes a prever: {ds.iloc[-1]['mes']} (sem alvo, so features)")
     print(f"Pasta com todos os arquivos: {dest.resolve()}")
     print(f"Tabela pronta: {saida_ds.resolve()}")
+    if saida_gsf:
+        print(f"Tabela com GSF: {saida_gsf.resolve()}")
 
 
 if __name__ == "__main__":

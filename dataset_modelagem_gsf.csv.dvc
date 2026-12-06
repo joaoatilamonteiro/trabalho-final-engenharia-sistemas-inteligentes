@@ -1,0 +1,5 @@
+outs:
+- md5: bd317ecd01cb9a49b7a71955962e9866
+  size: 24378
+  hash: md5
+  path: dataset_modelagem_gsf.csv
