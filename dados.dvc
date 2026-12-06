@@ -1,0 +1,6 @@
+outs:
+- md5: e29e74a9fc7cc405ffe946fcd8985877.dir
+  size: 8842396
+  nfiles: 42
+  hash: md5
+  path: dados

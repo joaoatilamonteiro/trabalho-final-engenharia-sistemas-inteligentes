@@ -121,3 +121,4 @@ Pipfile.lock
 # Dados gerados
 *.csv
 arvore.txt
+/dados

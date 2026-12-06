@@ -1,0 +1,4 @@
+[core]
+    remote = armazenamento
+['remote "armazenamento"']
+    url = C:\repos\dados-engenharia-sistemas-inteligentes

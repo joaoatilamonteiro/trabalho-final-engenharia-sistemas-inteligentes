@@ -1,0 +1,5 @@
+outs:
+- md5: c9348585d7f99a107d8d619b35c013c9
+  size: 84572
+  hash: md5
+  path: dataset_modelagem.csv
