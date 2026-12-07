@@ -128,9 +128,7 @@ EXTRAS = {
 COLS_EAR = ["id_subsistema", "ear_data", "ear_verif_subsistema_percentual"]
 
 
-# --------------------------------------------------------------------------
 # rede: erros classificados, raspagem educada da pagina e relatorio
-# --------------------------------------------------------------------------
 class FalhaDownload(Exception):
     """tipo: bloqueado (403), nao_encontrado (404), limite (429), servidor (5xx),
     rede (timeout/conexao), conteudo (veio HTML em vez de CSV), robots (robots.txt proibe)."""
@@ -192,7 +190,6 @@ _robots = {}
 
 
 def permitido_por_robots(url):
-    """Respeita o robots.txt do servidor. Sem robots.txt (404/403) = liberado; erro 5xx = bloqueia."""
     p = urllib.parse.urlparse(url)
     base = f"{p.scheme}://{p.netloc}"
     if base not in _robots:
@@ -279,7 +276,6 @@ class _ParserRecursos(HTMLParser):
 
 
 def raspar_links_ccee(pacote):
-    """Abre a pagina publica do conjunto e le os links de download que ela oferece."""
     url = f"{CCEE}/dataset/{pacote}"
     try:
         html = _ccee_get(url, referer=CCEE + "/dataset/").text
@@ -293,9 +289,7 @@ def raspar_links_ccee(pacote):
     return p.links
 
 
-# --------------------------------------------------------------------------
 # listagem do bucket do ONS
-# --------------------------------------------------------------------------
 def _s3_list(prefixo, delimiter=None):
     itens, pastas, token = [], [], None
     while True:
@@ -324,9 +318,7 @@ def descobrir_pasta(regex, excluir=()):
     return cand[0]
 
 
-# --------------------------------------------------------------------------
 # downloads por fonte (todos tolerantes a falha: usam copia local se existir)
-# --------------------------------------------------------------------------
 _ckan_cache = {}
 
 
@@ -511,9 +503,7 @@ def baixar_ccee(chave, dest: Path, ano_ini):
     return sorted(pasta.glob("*.csv"))       # inclui os que voce salvou a mao
 
 
-# --------------------------------------------------------------------------
 # validacao dos arquivos brutos e relatorio
-# --------------------------------------------------------------------------
 _EXIGE = {
     "ear": lambda c: {x.upper() for x in COLS_EAR} <= c,
     "pld": lambda c: (any("MES" in x and "REFER" in x for x in c)
@@ -569,9 +559,7 @@ def resumo_downloads(dest: Path):
         json.dumps(RELATORIO, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-# --------------------------------------------------------------------------
 # leitura e montagem
-# --------------------------------------------------------------------------
 def ler_csv(caminho):
     for enc in ("utf-8-sig", "latin-1"):
         try:
@@ -773,7 +761,6 @@ def montar_dataset(bandeiras, ear, extras, gsf=None, gsf_lag=2):
     return out
 
 
-# --------------------------------------------------------------------------
 def _cobertura(nome, wide):
     if wide is None or wide.empty:
         return f"{nome}: sem dados"
