@@ -1,4 +1,4 @@
 [core]
-    remote = armazenamento
-['remote "armazenamento"']
-    url = C:\repos\dados-engenharia-sistemas-inteligentes
+    remote = origin
+['remote "origin"']
+    url = https://huggingface.co/datasets/Adomo74/bandeira-tarifaria-dvc/resolve/main
