@@ -83,3 +83,52 @@ stages:
       md5: 106e7229765c1e473cc9fef4708b660c.dir
       size: 1217002
       nfiles: 7
+  treinar_modelos:
+    cmd: python treinar_modelos.py
+    deps:
+    - path: dados/processados/dataset_colunas.json
+      hash: md5
+      md5: 8272b3bb6193ad4a7a9231c8f96f1499
+      size: 5357
+    - path: dados/processados/dataset_inferencia.csv
+      hash: md5
+      md5: 61abfabd5700e3c11890bc5ce8c0e7e8
+      size: 1563
+    - path: dados/processados/dataset_modelagem.csv
+      hash: md5
+      md5: 9a90378ac1df7e9766e905ab64d39269
+      size: 88142
+    - path: pipeline_modelos
+      hash: md5
+      md5: 532944323f16371b065ef5f045dec9f9.dir
+      size: 2380
+      nfiles: 2
+    - path: treinar_modelos.py
+      hash: md5
+      md5: fd315c4ecf12c2bde72d0c30a24ddb2d
+      size: 16255
+    outs:
+    - path: dados/processados/dicionario_modelo.json
+      hash: md5
+      md5: 0207a771ad18407a70e040e4d0cb95fc
+      size: 5919
+    - path: modelos/modelo_campeao.joblib
+      hash: md5
+      md5: 8238b50d40bc0f573afdb4336316e4f9
+      size: 1934711
+    - path: relatorios/modelos/comparacao_candidatos.csv
+      hash: md5
+      md5: cf17bd43f568995d1ba29f09ed7ed7c5
+      size: 1311
+    - path: relatorios/modelos/matriz_confusao_campeao.png
+      hash: md5
+      md5: 21c082b67315f58d7338a41d5b4ed0de
+      size: 34559
+    - path: relatorios/modelos/metricas_campeao.json
+      hash: md5
+      md5: 35ef229f807291e2ff303b24520fc738
+      size: 3146
+    - path: relatorios/modelos/predicao_inferencia.json
+      hash: md5
+      md5: fa4db8a2d9eaa6f073ff3b6d53dc2949
+      size: 292

@@ -239,13 +239,13 @@ Checklist de acordo com as etapas da especificação do trabalho (`docs/Trabalho
 
 ### **Módulo 2: Pipeline de Modelos**
 
-- [ ] Definir a métrica de avaliação e a divisão treino/teste (temporal)
-- [ ] Criar o baseline (repetir a bandeira do mês anterior)
-- [ ] Experimentar modelos candidatos
-- [ ] Escolher o modelo campeão
-- [ ] Treinar o modelo campeão
-- [ ] Gerar o binário do modelo
-- [ ] Atualizar o dicionário com o alvo, a métrica e o modelo escolhido
+- [x] Definir a métrica de avaliação e a divisão treino/teste (temporal)
+- [x] Criar o baseline (repetir a bandeira do mês anterior)
+- [x] Experimentar modelos candidatos
+- [x] Escolher o modelo campeão
+- [x] Treinar o modelo campeão
+- [x] Gerar o binário do modelo
+- [x] Atualizar o dicionário com o alvo, a métrica e o modelo escolhido
 
 ### **Módulo 3: Serviço**
 

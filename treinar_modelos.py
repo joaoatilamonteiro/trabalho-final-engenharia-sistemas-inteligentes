@@ -330,7 +330,7 @@ def main():
         "treinado_ate": treinado_ate,
         "versao_sklearn": sklearn.__version__,
     }
-    caminho_modelo = dir_modelos / "modelo_campeao"
+    caminho_modelo = dir_modelos / "modelo_campeao.joblib"
     joblib.dump(artefato, caminho_modelo)
     print(f"Binario salvo em {caminho_modelo} (treinado ate {treinado_ate})")
 
