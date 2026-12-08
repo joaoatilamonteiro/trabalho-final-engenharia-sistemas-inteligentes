@@ -33,3 +33,18 @@ stages:
       - dados/intermediarios/linhas_descartadas.csv
     outs:
       - docs/figuras_aed
+  treinar_modelos:
+    cmd: python treinar_modelos.py
+    deps:
+      - treinar_modelos.py
+      - pipeline_modelos
+      - dados/processados/dataset_modelagem.csv
+      - dados/processados/dataset_inferencia.csv
+      - dados/processados/dataset_colunas.json
+    outs:
+      - modelos/modelo_campeao.joblib
+      - dados/processados/dicionario_modelo.json
+      - relatorios/modelos/comparacao_candidatos.csv
+      - relatorios/modelos/metricas_campeao.json
+      - relatorios/modelos/matriz_confusao_campeao.png
+      - relatorios/modelos/predicao_inferencia.json
