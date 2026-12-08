@@ -233,9 +233,9 @@ Checklist de acordo com as etapas da especificação do trabalho (`TrabalhoFinal
 - [x] Dicionário de dados
 - [x] Racional do recorte dos dados
 - [x] Testes automáticos (pytest)
-- [ ] Análise exploratória: adaptar `analise_exploratoria.py` ao novo formato e gerar os gráficos
-- [ ] Estágio do DVC (`dvc.yaml`) para reproduzir o pipeline
-- [ ] Decidir o tratamento da classe Escassez Hídrica (manter, juntar com a Vermelha P2 ou usar só `cobranca`)
+- [x] Análise exploratória: adaptar `analise_exploratoria.py` ao novo formato e gerar os gráficos
+- [X] Estágio do DVC (`dvc.yaml`) para reproduzir o pipeline
+- [X] Decidir o tratamento da classe Escassez Hídrica (manter, juntar com a Vermelha P2 ou usar só `cobranca`)
 
 ### **Módulo 2: Pipeline de Modelos**
 
