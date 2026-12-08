@@ -1,0 +1,6 @@
+"""Deixa os testes importarem baixar_dados.py, que fica na raiz do repositorio."""
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
