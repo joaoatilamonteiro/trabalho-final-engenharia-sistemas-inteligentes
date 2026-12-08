@@ -56,9 +56,6 @@ htmlcov/
 .dvc/state*
 
 # Dados rastreados pelo DVC (NÃO versionar os dados brutos no Git, apenas os .dvc)
-/dados
-/dataset_modelagem.csv
-/dataset_modelagem_gsf.csv
 
 # ==========================================
 # Dados Temporários, Modelos e Artefatos
@@ -78,5 +75,7 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
-/dataset_inferencia.csv
-/dataset_colunas.json
+
+/dados/*.json
+
+/dados/intermediarios/*.csv

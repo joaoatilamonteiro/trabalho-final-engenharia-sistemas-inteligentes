@@ -9,8 +9,12 @@ stages:
       - baixar_dados.py
       - pipeline_dados
     outs:
-      - dataset_inferencia.csv
-      - dataset_colunas.json
+      - dados/processados/dataset_modelagem.csv
+      - dados/processados/dataset_modelagem_gsf.csv
+      - dados/processados/dataset_inferencia.csv
+      - dados/processados/dataset_colunas.json
+      - dados/intermediarios/ear_mensal.csv
+      - dados/intermediarios/linhas_descartadas.csv
 
   analise_exploratoria:
     cmd: >-
@@ -21,11 +25,11 @@ stages:
       sys.exit(subprocess.call(cmd))"
     deps:
       - analise_exploratoria.ipynb
-      - dataset_modelagem.csv
-      - dataset_inferencia.csv
-      - dataset_modelagem_gsf.csv
-      - dataset_colunas.json
-      - dados/ear_mensal.csv
-      - dados/linhas_descartadas.csv
+      - dados/processados/dataset_modelagem.csv
+      - dados/processados/dataset_inferencia.csv
+      - dados/processados/dataset_modelagem_gsf.csv
+      - dados/processados/dataset_colunas.json
+      - dados/intermediarios/ear_mensal.csv
+      - dados/intermediarios/linhas_descartadas.csv
     outs:
       - docs/figuras_aed

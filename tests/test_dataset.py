@@ -20,12 +20,14 @@ from baixar_dados import BANDEIRAS_CONHECIDAS
 
 RAIZ = Path(os.getenv("DATASET_DIR", Path(__file__).resolve().parents[1]))
 DADOS = RAIZ / "dados"
+PROCESSADOS = DADOS / "processados"
+INTERMEDIARIOS = DADOS / "intermediarios"
 
 
 def _ler(nome, **kw):
-    p = RAIZ / nome
+    p = PROCESSADOS / nome
     if not p.exists():
-        pytest.skip(f"{nome} nao encontrado em {RAIZ} (rode baixar_dados.py ou dvc pull)")
+        pytest.skip(f"{nome} nao encontrado em {PROCESSADOS} (rode baixar_dados.py ou dvc pull)")
     return pd.read_csv(p, **kw)
 
 
@@ -41,7 +43,7 @@ def inferencia():
 
 @pytest.fixture(scope="module")
 def colunas():
-    p = RAIZ / "dataset_colunas.json"
+    p = PROCESSADOS / "dataset_colunas.json"
     if not p.exists():
         pytest.skip("dataset_colunas.json nao encontrado")
     return json.loads(p.read_text(encoding="utf-8"))
@@ -132,9 +134,9 @@ def test_bandeira_e_cobranca_m1_sao_do_mes_anterior(treino):
 
 
 def test_ear_m1_bate_com_o_fim_do_mes_anterior(treino):
-    p = DADOS / "ear_mensal.csv"
+    p = INTERMEDIARIOS / "ear_mensal.csv"
     if not p.exists():
-        pytest.skip("dados/ear_mensal.csv nao encontrado")
+        pytest.skip("dados/intermediarios/ear_mensal.csv nao encontrado")
     ear = pd.read_csv(p)
     ear = ear[ear["completo"]]
     for sub in ("SE", "NE"):
@@ -162,7 +164,7 @@ def test_inferencia_e_posterior_ao_treino(inferencia, treino):
 
 # ---------------------------------------------------------------- tabela com GSF
 def test_tabela_gsf_valida_e_defasada():
-    p = RAIZ / "dataset_modelagem_gsf.csv"
+    p = PROCESSADOS / "dataset_modelagem_gsf.csv"
     if not p.exists():
         pytest.skip("dataset_modelagem_gsf.csv nao encontrado")
     g = pd.read_csv(p)
@@ -171,7 +173,7 @@ def test_tabela_gsf_valida_e_defasada():
     col = [c for c in g.columns if c.startswith("gsf_")][0]
     assert g[col].notna().all() and g[col].between(0, 2).all(), "GSF fora da faixa plausivel (0-2)"
     assert g["cobranca"].notna().all() and g.isna().sum().sum() == 0
-    mensal = DADOS / "gsf_mensal.csv"
+    mensal = INTERMEDIARIOS / "gsf_mensal.csv"
     if mensal.exists():
         gm = pd.read_csv(mensal).set_index("mes")["gsf_aprox_sin"]
         lag = int(col.rsplit("_m", 1)[1])

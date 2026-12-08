@@ -9,7 +9,7 @@ Repositório do projeto de Engenharia de Sistemas Inteligentes (CK0444) dedicado
 * `requirements.txt`: Dependências Python do projeto (incluindo `pandas`, `requests` e `dvc`).  
 * `tests/`: Testes automáticos (pytest) das funções do pipeline e das tabelas geradas.  
 * `analise_exploratoria.py`: Análise exploratória dos dados (gráficos salvos em `docs/figuras_aed/`).  
-* `TrabalhoFinal.pdf`: Documentação e especificações da tarefa.
+* `docs/TrabalhoFinal.pdf`: Documentação e especificações da tarefa.
 
 # **Como Obter o Projeto e os Dados**
 
@@ -57,8 +57,8 @@ dvc pull
 
 Isso irá restaurar na raiz do projeto os dados versionados:
 
-* `./dados/` (dados brutos em `raw/` e séries mensais intermediárias)
-* `./dataset_modelagem.csv` e `./dataset_modelagem_gsf.csv`
+* `./dados/` (dados brutos em `raw/`, séries mensais intermediárias em `intermediarios/` e datasets finais em `processados/`)
+* `./dados/processados/dataset_modelagem.csv` e `./dados/processados/dataset_modelagem_gsf.csv`
 
 **Atenção:** as tabelas versionadas no DVC estão no formato anterior (nomes de colunas antigos e linhas sem tratamento). Depois do `dvc pull`, rode `python baixar_dados.py --pular-download` para remontar as tabelas no formato atual, descrito no dicionário abaixo, sem baixar nada das fontes.
 
@@ -76,7 +76,7 @@ python baixar_dados.py --pular-download # remonta as tabelas a partir de dados/r
 
 Nota sobre bloqueios da CCEE: caso o portal da CCEE limite requisições automáticas (HTTP 403), o script exibirá os links diretos no terminal para download manual em `dados/raw/pld/` ou `dados/raw/gsf/`, bastando rodar `python baixar_dados.py --pular-download` em seguida.
 
-O script gera na raiz `dataset_modelagem.csv` (treino), `dataset_inferencia.csv`, `dataset_modelagem_gsf.csv` e `dataset_colunas.json`, e em `dados/` as séries mensais, `linhas_descartadas.csv`, `metadados_extracao.json` e `relatorio_download.json`.
+O script gera em `dados/processados/` `dataset_modelagem.csv` (treino), `dataset_inferencia.csv`, `dataset_modelagem_gsf.csv` e `dataset_colunas.json`; em `dados/intermediarios/` as séries mensais e `linhas_descartadas.csv`; e em `dados/` `metadados_extracao.json` e `relatorio_download.json`.
 
 ## **4\. Conferir os dados gerados (testes)**
 
@@ -120,7 +120,7 @@ O projeto prevê a **bandeira tarifária do mês M** (o *mês-alvo*) a partir de
 * **Escassez Hídrica:** bandeira excepcional usada de 2021-09 a 2022-04, durante a crise hídrica.
 * **Sufixo `_m1` / `_m2`:** a feature vem do mês M-1 / M-2 em relação ao mês-alvo.
 
-## **3. Planilhas intermediárias (pasta `dados/`)**
+## **3. Planilhas intermediárias (pasta `dados/intermediarios/`)**
 
 ### **3.1 `bandeiras_mensal.csv` (143 linhas, 2015-01 a 2026-11)**
 
@@ -168,7 +168,7 @@ ENA e carga só existem a partir de 2015; antes disso as colunas ficam vazias.
 
 A CCEE não publica o GSF pronto, por isso ele é calculado e é uma aproximação.
 
-## **4. Datasets de modelagem (raiz do projeto)**
+## **4. Datasets de modelagem (pasta `dados/processados/`)**
 
 Cada linha é um **mês-alvo M**. As features vêm do mês M-1, para não haver vazamento de dados.
 
@@ -205,8 +205,8 @@ Mesma estrutura da tabela de treino, mais a coluna `gsf_aprox_sin_m2`, que é o 
 
 | Arquivo | Conteúdo |
 |---|---|
-| `dataset_colunas.json` | Dicionário legível por máquina: `id`, `alvo`, `features`, `features_extras_gsf`, `proibidas_como_feature` e `descricoes` (texto de cada feature) |
-| `dados/linhas_descartadas.csv` | Meses com alvo mas com feature vazia, e o motivo: 2015-01 (sem EAR do mês anterior) e 2015-02 (sem a variação do EAR, que exige dois meses de dados) |
+| `dados/processados/dataset_colunas.json` | Dicionário legível por máquina: `id`, `alvo`, `features`, `features_extras_gsf`, `proibidas_como_feature` e `descricoes` (texto de cada feature) |
+| `dados/intermediarios/linhas_descartadas.csv` | Meses com alvo mas com feature vazia, e o motivo: 2015-01 (sem EAR do mês anterior) e 2015-02 (sem a variação do EAR, que exige dois meses de dados) |
 | `dados/metadados_extracao.json` | Rastreabilidade: `dataset_gerado_em`, `raw_atualizado_em`, `ano_fim`, `n_treino`, `n_descartadas`, `mes_a_prever`, `ultimo_mes_com_bandeira` |
 | `dados/relatorio_download.json` | O que foi tentado em cada download e o resultado |
 
@@ -222,7 +222,7 @@ Mesma estrutura da tabela de treino, mais a coluna `gsf_aprox_sin_m2`, que é o 
 
 ## **6. Pendências**
 
-Checklist de acordo com as etapas da especificação do trabalho (`TrabalhoFinal.pdf`).
+Checklist de acordo com as etapas da especificação do trabalho (`docs/TrabalhoFinal.pdf`).
 
 ### **Módulo 1: Pipeline de Dados**
 

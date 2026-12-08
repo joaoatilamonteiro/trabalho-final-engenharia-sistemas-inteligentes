@@ -19,10 +19,10 @@ Racional do Recorte dos Dados:
      no ONS sao removidos antes da agregacao para nao distorcer medias e valores finais.
   4. Completude sem imputacao artificial: meses iniciais sem historico anterior para
      calcular defasagens ou variacao mensal da EAR sao removidos do treino e registrados
-     em dados/linhas_descartadas.csv.
+     em dados/intermediarios/linhas_descartadas.csv.
   5. Isolamento do GSF: como os dados horarios da CCEE cobrem apenas anos recentes, o GSF
-     fica em dataset_modelagem_gsf.csv para nao truncar a serie principal (2015+) em
-     dataset_modelagem.csv.
+     fica em dados/processados/dataset_modelagem_gsf.csv para nao truncar a serie principal (2015+) em
+     dados/processados/dataset_modelagem.csv.
 
 Uso:
     python baixar_dados.py                  # executa o pipeline completo
@@ -32,15 +32,15 @@ Uso:
     python baixar_dados.py --pular-download # remonta tabelas a partir de dados/raw
 
 Saidas:
-    ./dataset_modelagem.csv          Tabela principal de treino (2015+, sem GSF)
-    ./dataset_modelagem_gsf.csv      Tabela secundaria com GSF (janela recente)
-    ./dataset_inferencia.csv         Mes seguinte a prever (apenas id + features)
-    ./dataset_colunas.json           Dicionario de colunas, tipos e descricoes
-    ./dados/raw/<fonte>/*.csv        Arquivos brutos baixados
-    ./dados/*_mensal.csv             Series intermediarias agregadas por mes
-    ./dados/linhas_descartadas.csv   Registros excluidos por falta de features e motivo
-    ./dados/metadados_extracao.json  Parametros e carimbo temporal da execucao
-    ./dados/relatorio_download.json  Log de status das requisicoes e copias locais
+    ./dados/processados/dataset_modelagem.csv      Tabela principal de treino (2015+, sem GSF)
+    ./dados/processados/dataset_modelagem_gsf.csv  Tabela secundaria com GSF (janela recente)
+    ./dados/processados/dataset_inferencia.csv     Mes seguinte a prever (apenas id + features)
+    ./dados/processados/dataset_colunas.json       Dicionario de colunas, tipos e descricoes
+    ./dados/raw/<fonte>/*.csv                      Arquivos brutos baixados
+    ./dados/intermediarios/*_mensal.csv            Series intermediarias agregadas por mes
+    ./dados/intermediarios/linhas_descartadas.csv  Registros excluidos por falta de features e motivo
+    ./dados/metadados_extracao.json                Parametros e carimbo temporal da execucao
+    ./dados/relatorio_download.json                Log de status das requisicoes e copias locais
 """
 
 import sys

@@ -8,22 +8,38 @@ stages:
     deps:
     - path: baixar_dados.py
       hash: md5
-      md5: eb3ed4c94cf504d2b709d07ae1f6df71
-      size: 6087
+      md5: 8577fb44b3aa8f74ba42f4bc16494834
+      size: 6387
     - path: pipeline_dados
       hash: md5
-      md5: e94debed02ac9a97f7184519da94dd83.dir
-      size: 43605
+      md5: fc68d0d7214b85f5c7979daa3771f72e.dir
+      size: 45024
       nfiles: 21
     outs:
-    - path: dataset_colunas.json
+    - path: dados/intermediarios/ear_mensal.csv
+      hash: md5
+      md5: 93882517d5a07f074dec53b73c655ebb
+      size: 39750
+    - path: dados/intermediarios/linhas_descartadas.csv
+      hash: md5
+      md5: ef5094262339a0f16c4d4e976910214c
+      size: 239
+    - path: dados/processados/dataset_colunas.json
       hash: md5
       md5: 8272b3bb6193ad4a7a9231c8f96f1499
       size: 5357
-    - path: dataset_inferencia.csv
+    - path: dados/processados/dataset_inferencia.csv
       hash: md5
       md5: 61abfabd5700e3c11890bc5ce8c0e7e8
       size: 1563
+    - path: dados/processados/dataset_modelagem.csv
+      hash: md5
+      md5: 9a90378ac1df7e9766e905ab64d39269
+      size: 88142
+    - path: dados/processados/dataset_modelagem_gsf.csv
+      hash: md5
+      md5: 881c3c360c0053df950ab08e8b997dee
+      size: 23641
   analise_exploratoria:
     cmd: python -c "import os, subprocess, sys, shutil; 
       os.makedirs('docs/figuras_aed', exist_ok=True); has_jupyter = 
@@ -35,29 +51,29 @@ stages:
     deps:
     - path: analise_exploratoria.ipynb
       hash: md5
-      md5: f471e824cc2db61bd4770609a319221a
-      size: 1246738
-    - path: dados/ear_mensal.csv
+      md5: 2ada4661df52ab16ffae47a297b41098
+      size: 1247075
+    - path: dados/intermediarios/ear_mensal.csv
       hash: md5
       md5: 93882517d5a07f074dec53b73c655ebb
       size: 39750
-    - path: dados/linhas_descartadas.csv
+    - path: dados/intermediarios/linhas_descartadas.csv
       hash: md5
       md5: ef5094262339a0f16c4d4e976910214c
       size: 239
-    - path: dataset_colunas.json
+    - path: dados/processados/dataset_colunas.json
       hash: md5
       md5: 8272b3bb6193ad4a7a9231c8f96f1499
       size: 5357
-    - path: dataset_inferencia.csv
+    - path: dados/processados/dataset_inferencia.csv
       hash: md5
       md5: 61abfabd5700e3c11890bc5ce8c0e7e8
       size: 1563
-    - path: dataset_modelagem.csv
+    - path: dados/processados/dataset_modelagem.csv
       hash: md5
       md5: 9a90378ac1df7e9766e905ab64d39269
       size: 88142
-    - path: dataset_modelagem_gsf.csv
+    - path: dados/processados/dataset_modelagem_gsf.csv
       hash: md5
       md5: 881c3c360c0053df950ab08e8b997dee
       size: 23641
