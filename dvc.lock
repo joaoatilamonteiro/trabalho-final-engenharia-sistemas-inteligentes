@@ -8,8 +8,13 @@ stages:
     deps:
     - path: baixar_dados.py
       hash: md5
-      md5: d1995a603c933d75632d5d6837a6e3ba
-      size: 43155
+      md5: eb3ed4c94cf504d2b709d07ae1f6df71
+      size: 6087
+    - path: pipeline_dados
+      hash: md5
+      md5: e94debed02ac9a97f7184519da94dd83.dir
+      size: 43605
+      nfiles: 21
     outs:
     - path: dataset_colunas.json
       hash: md5
