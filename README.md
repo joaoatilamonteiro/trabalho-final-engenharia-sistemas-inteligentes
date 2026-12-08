@@ -7,6 +7,8 @@ Repositório do projeto de Engenharia de Sistemas Inteligentes (CK0444) dedicado
 * `baixar_dados.py`: Script de coleta e processamento das bases da ANEEL, ONS e CCEE.  
 * `dados.dvc`, `dataset_modelagem.csv.dvc`, `dataset_modelagem_gsf.csv.dvc`: Ponteiros de versionamento dos datasets gerenciados pelo DVC (hospedados publicamente em [Adomo74/bandeira-tarifaria-dvc](https://huggingface.co/datasets/Adomo74/bandeira-tarifaria-dvc)).  
 * `requirements.txt`: Dependências Python do projeto (incluindo `pandas`, `requests` e `dvc`).  
+* `tests/`: Testes automáticos (pytest) das funções do pipeline e das tabelas geradas.  
+* `analise_exploratoria.py`: Análise exploratória dos dados (gráficos salvos em `docs/figuras_aed/`).  
 * `TrabalhoFinal.pdf`: Documentação e especificações da tarefa.
 
 # **Como Obter o Projeto e os Dados**
@@ -53,11 +55,12 @@ dvc pull
 dvc pull
 ```
 
-Isso irá restaurar automaticamente na raiz do projeto:
+Isso irá restaurar na raiz do projeto os dados versionados:
 
-* `./dataset_modelagem.csv` (tabela principal de modelagem, 2015 em diante: ANEEL \+ EAR \+ ENA \+ Carga \+ PLD)  
-* `./dataset_modelagem_gsf.csv` (tabela secundária incluindo o GSF calculado)  
 * `./dados/` (dados brutos em `raw/` e séries mensais intermediárias)
+* `./dataset_modelagem.csv` e `./dataset_modelagem_gsf.csv`
+
+**Atenção:** as tabelas versionadas no DVC estão no formato anterior (nomes de colunas antigos e linhas sem tratamento). Depois do `dvc pull`, rode `python baixar_dados.py --pular-download` para remontar as tabelas no formato atual, descrito no dicionário abaixo, sem baixar nada das fontes.
 
 ## **3\. Alternativa: Gerar os datasets do zero via script**
 
@@ -71,20 +74,32 @@ python baixar_dados.py --gsf-lag 3      # altera a defasagem do GSF em meses (pa
 python baixar_dados.py --pular-download # remonta as tabelas a partir de dados/raw/
 ```
 
-Nota sobre bloqueios da CCEE: Caso o portal da CCEE limite requisições automáticas (HTTP 403), o script exibirá os links diretos no terminal para download manual em `dados/raw/pld/` ou dados/raw/gsf/, bastando rodar python baixar\_dados.py \--pular-download em seguida.
+Nota sobre bloqueios da CCEE: caso o portal da CCEE limite requisições automáticas (HTTP 403), o script exibirá os links diretos no terminal para download manual em `dados/raw/pld/` ou `dados/raw/gsf/`, bastando rodar `python baixar_dados.py --pular-download` em seguida.
+
+O script gera na raiz `dataset_modelagem.csv` (treino), `dataset_inferencia.csv`, `dataset_modelagem_gsf.csv` e `dataset_colunas.json`, e em `dados/` as séries mensais, `linhas_descartadas.csv`, `metadados_extracao.json` e `relatorio_download.json`.
+
+## **4\. Conferir os dados gerados (testes)**
+
+```
+pip install pytest
+python -m pytest tests -v
+```
+
+Os testes de unidade rodam sem dados. Os testes das tabelas são pulados se os arquivos ainda não existirem.
 
 # **Fontes de Dados e Licenças**
 
 * **ANEEL Dados Abertos** — Acionamento das bandeiras tarifárias (Licença ODbL)  
 * **ONS Dados Abertos** — Energia Armazenada (EAR), Energia Natural Afluente (ENA) e Carga de Energia diárias por subsistema (CC-BY 4.0)  
 * **CCEE Dados Abertos** — Preço de Liquidação das Diferenças (PLD médio mensal) e geração horária por submercado para cálculo aproximado do GSF (CC-BY 4.0)
+
 ---
 
 # **Dicionário do projeto**
 
 ## **1. Visão geral**
 
-O projeto prevê a **bandeira tarifária do mês M** a partir de dados do **mês M-1**. O alvo é a coluna `bandeira`, com 5 classes. Os dados vêm de três fontes abertas:
+O projeto prevê a **bandeira tarifária do mês M** (o *mês-alvo*) a partir de dados do **mês M-1**. O alvo é a coluna `bandeira`, com 5 classes (a coluna `cobranca` traz a versão binária). Os dados vêm de três fontes abertas:
 
 | Fonte | O que fornece | Licença |
 |---|---|---|
@@ -103,8 +118,9 @@ O projeto prevê a **bandeira tarifária do mês M** a partir de dados do **mês
 * **PLD:** Preço de Liquidação das Diferenças, o preço da energia no curto prazo (R$/MWh).
 * **GSF:** Generation Scaling Factor, a razão entre a geração hidrelétrica do MRE e sua garantia física.
 * **Escassez Hídrica:** bandeira excepcional usada de 2021-09 a 2022-04, durante a crise hídrica.
+* **Sufixo `_m1` / `_m2`:** a feature vem do mês M-1 / M-2 em relação ao mês-alvo.
 
-## **3. Planilhas intermediárias**
+## **3. Planilhas intermediárias (pasta `dados/`)**
 
 ### **3.1 `bandeiras_mensal.csv` (143 linhas, 2015-01 a 2026-11)**
 
@@ -133,13 +149,13 @@ Médias mensais das séries diárias do ONS, mais o PLD. Há uma coluna por subs
 
 | Padrão de coluna | Descrição |
 |---|---|
-| `ena_bruta_regiao_mwmed_*` | ENA bruta (MWmed) |
-| `ena_bruta_regiao_percentualmlt_*` | ENA bruta (% da MLT) |
-| `ena_armazenavel_regiao_mwmed_*` | ENA armazenável (MWmed) |
-| `ena_armazenavel_regiao_percentualmlt_*` | ENA armazenável (% da MLT) |
-| `carga_cargaenergiamwmed_*` | Carga de energia (MWmed) |
-| `pld_N`, `pld_NE`, `pld_S`, `pld_SE` | PLD médio mensal por submercado (R$/MWh) |
-| `pld_medio` | Média simples dos quatro PLDs |
+| `ena_bruta_mwmed_media_*` | ENA bruta, média do mês (MWmed) |
+| `ena_bruta_pctmlt_media_*` | ENA bruta, média do mês (% da MLT) |
+| `ena_armaz_mwmed_media_*` | ENA armazenável, média do mês (MWmed) |
+| `ena_armaz_pctmlt_media_*` | ENA armazenável, média do mês (% da MLT) |
+| `carga_mwmed_media_*` | Carga de energia, média do mês (MWmed) |
+| `pld_rsmwh_N`, `pld_rsmwh_NE`, `pld_rsmwh_S`, `pld_rsmwh_SE` | PLD médio mensal por submercado (R$/MWh) |
+| `pld_rsmwh_medio` | Média simples dos quatro PLDs |
 
 ENA e carga só existem a partir de 2015; antes disso as colunas ficam vazias.
 
@@ -152,48 +168,74 @@ ENA e carga só existem a partir de 2015; antes disso as colunas ficam vazias.
 
 A CCEE não publica o GSF pronto, por isso ele é calculado e é uma aproximação.
 
-## **4. Datasets de modelagem**
+## **4. Datasets de modelagem (raiz do projeto)**
 
 Cada linha é um **mês-alvo M**. As features vêm do mês M-1, para não haver vazamento de dados.
 
-### **4.1 `dataset_modelagem.csv` (144 linhas x 47 colunas, 2015-01 a 2026-12)**
+### **4.1 `dataset_modelagem.csv` (tabela de treino: 141 linhas x 47 colunas, 2015-03 a 2026-11)**
+
+Só contém meses com alvo conhecido e **todas** as features preenchidas.
 
 | Coluna | Tipo | Descrição |
 |---|---|---|
 | `mes` | texto | Mês-alvo (AAAA-MM) |
 | `bandeira` | alvo | Classe a prever |
-| `cobranca` | numérico | Cobrança adicional no mês-alvo |
-| `ear_fim_*_m1`, `ear_media_*_m1`, `ear_min_*_m1`, `ear_var_mes_*_m1` | feature | EAR do mês anterior, por subsistema (16 colunas) |
-| `ena_*_m1` | feature | ENA bruta e armazenável do mês anterior, em MWmed e % MLT, por subsistema (16 colunas) |
-| `carga_cargaenergiamwmed_*_m1` | feature | Carga do mês anterior por subsistema (4 colunas) |
-| `pld_N_m1`, `pld_NE_m1`, `pld_S_m1`, `pld_SE_m1`, `pld_medio_m1` | feature | PLD do mês anterior |
+| `cobranca` | alvo | Cobrança adicional no mês-alvo (inteiro: 0 = Verde, 1 = demais) |
+| `ear_pct_fim_*_m1`, `ear_pct_media_*_m1`, `ear_pct_min_*_m1`, `ear_pct_var_mes_*_m1` | feature | EAR do mês anterior, por subsistema (16 colunas) |
+| `ena_bruta_mwmed_media_*_m1`, `ena_bruta_pctmlt_media_*_m1`, `ena_armaz_mwmed_media_*_m1`, `ena_armaz_pctmlt_media_*_m1` | feature | ENA média do mês anterior, por subsistema (16 colunas) |
+| `carga_mwmed_media_*_m1` | feature | Carga média do mês anterior, por subsistema (4 colunas) |
+| `pld_rsmwh_N_m1`, `pld_rsmwh_NE_m1`, `pld_rsmwh_S_m1`, `pld_rsmwh_SE_m1`, `pld_rsmwh_medio_m1` | feature | PLD do mês anterior (5 colunas) |
 | `bandeira_m1` | feature | Bandeira do mês anterior |
 | `cobranca_m1` | feature | Cobrança do mês anterior |
 | `mes_do_ano` | feature | Mês do ano, de 1 a 12 (captura sazonalidade) |
 
-Observações:
+São 44 features. `bandeira` e `cobranca` nunca podem ser usadas como feature.
 
-* A última linha (2026-12) não tem `bandeira`: é o mês a prever.
-* A primeira linha (2015-01) não tem features de EAR, ENA e carga, nem `bandeira_m1`.
-* Classes: Verde 69, Vermelha P1 26, Amarela 25, Vermelha P2 15, Escassez Hídrica 8.
+Classes (141 meses): Verde 69, Amarela 25, Vermelha P1 24, Vermelha P2 15, Escassez Hídrica 8. Em `cobranca`: 69 meses sem cobrança e 72 com cobrança.
 
-### **4.2 `dataset_modelagem_gsf.csv` (36 linhas x 48 colunas, 2024-01 a 2026-12)**
+### **4.2 `dataset_inferencia.csv` (1 linha: 2026-12)**
 
-Mesma estrutura da tabela principal, mais a coluna `gsf_aprox_sin_m2`, que é o GSF **defasado em 2 meses** (a CCEE contabiliza com atraso). Tem 4 classes, porque a Escassez Hídrica não aparece no período.
+É o mês a prever: tem `mes` e as mesmas 44 features, mas **não tem `bandeira` nem `cobranca`**. Fica em arquivo separado porque não tem rótulo e não pode entrar no treino; é a entrada da demonstração do serviço. A bandeira real de dezembro/2026 (Verde) já foi anunciada pela ANEEL em 27/11, então a demonstração é um teste contra um resultado conhecido.
 
-## **5. Pendências**
+### **4.3 `dataset_modelagem_gsf.csv` (35 linhas x 48 colunas, 2024-01 a 2026-11)**
+
+Mesma estrutura da tabela de treino, mais a coluna `gsf_aprox_sin_m2`, que é o GSF **defasado em 2 meses** (a CCEE contabiliza com atraso). Só tem linhas com alvo e features completas. Tem 4 classes (Verde 18, Amarela 9, Vermelha P1 5, Vermelha P2 3), porque a Escassez Hídrica não aparece no período.
+
+### **4.4 Arquivos auxiliares**
+
+| Arquivo | Conteúdo |
+|---|---|
+| `dataset_colunas.json` | Dicionário legível por máquina: `id`, `alvo`, `features`, `features_extras_gsf`, `proibidas_como_feature` e `descricoes` (texto de cada feature) |
+| `dados/linhas_descartadas.csv` | Meses com alvo mas com feature vazia, e o motivo: 2015-01 (sem EAR do mês anterior) e 2015-02 (sem a variação do EAR, que exige dois meses de dados) |
+| `dados/metadados_extracao.json` | Rastreabilidade: `dataset_gerado_em`, `raw_atualizado_em`, `ano_fim`, `n_treino`, `n_descartadas`, `mes_a_prever`, `ultimo_mes_com_bandeira` |
+| `dados/relatorio_download.json` | O que foi tentado em cada download e o resultado |
+
+## **5. Racional do recorte dos dados**
+
+1. **Unidade de análise:** um registro por mês-alvo, porque a bandeira é definida mensalmente.
+2. **Janela temporal (2015-01 em diante):** é quando o sistema de bandeiras começa. EAR, ENA e carga são baixados a partir de 2015 (`--ano-ini 2015`).
+3. **Sem vazamento temporal:** as features do mês M vêm só do mês M-1 (GSF: M-2, pelo atraso da contabilização da CCEE). Limitação conhecida: a ANEEL costuma anunciar a bandeira na última sexta-feira do mês anterior (a de dezembro/2026 saiu em 27/11), e o EAR de novembro só fecha em 30/11. Usar o mês M-1 inteiro dá, portanto, uma pequena folga de futuro em relação ao uso em tempo real.
+4. **Agregações:** EAR por subsistema (fim, média, mínimo e variação do mês), ENA e carga como média mensal por subsistema, PLD como média mensal por submercado mais a média simples. Meses de EAR incompletos são descartados.
+5. **Linhas fora do treino:** 2 meses descartados (2015-01 e 2015-02, ver 4.4) e o mês a prever, mantido em arquivo próprio.
+6. **GSF em tabela separada:** só existe para poucos anos (2024 em diante), é uma aproximação e tem defasagem própria; por isso fica como experimento secundário.
+7. **Escassez Hídrica:** os dados mantêm as 5 classes como a ANEEL publicou. Com apenas 8 meses, num único período, o tratamento dessa classe (manter, juntar com a Vermelha P2 ou usar só `cobranca`) é decisão da etapa de modelagem.
+
+## **6. Pendências**
 
 Checklist de acordo com as etapas da especificação do trabalho (`TrabalhoFinal.pdf`).
 
 ### **Módulo 1: Pipeline de Dados**
 
 - [x] Extração dos dados (ANEEL, ONS e CCEE) com `baixar_dados.py`
-- [x] Limpeza e tratamento (agregação mensal, descarte de meses incompletos)
-- [x] Carga: `dataset_modelagem.csv` e `dataset_modelagem_gsf.csv`
-- [x] Versionamento dos dados com DVC
+- [x] Limpeza e tratamento (agregação mensal, validação de schema, descarte de meses incompletos)
+- [x] Carga: tabelas de treino, inferência e GSF, e dicionário de colunas em JSON
+- [x] Versionamento dos dados com DVC (ponteiros `.dvc`)
 - [x] Dicionário de dados
-- [ ] Documentar o racional do recorte dos dados (por que 2015 em diante, GSF em tabela separada, defasagem de 1 e 2 meses), para a arguição
-- [ ] Decidir o tratamento da classe Escassez Hídrica (manter ou juntar com a Vermelha P2)
+- [x] Racional do recorte dos dados
+- [x] Testes automáticos (pytest)
+- [ ] Análise exploratória: adaptar `analise_exploratoria.py` ao novo formato e gerar os gráficos
+- [ ] Estágio do DVC (`dvc.yaml`) para reproduzir o pipeline
+- [ ] Decidir o tratamento da classe Escassez Hídrica (manter, juntar com a Vermelha P2 ou usar só `cobranca`)
 
 ### **Módulo 2: Pipeline de Modelos**
 
@@ -209,7 +251,7 @@ Checklist de acordo com as etapas da especificação do trabalho (`TrabalhoFinal
 
 - [ ] Criar a API que encapsula o binário do modelo
 - [ ] Definir e documentar os endpoints (entrada e saída)
-- [ ] Preparar a demonstração do serviço funcionando (por exemplo, prevendo 2026-12)
+- [ ] Preparar a demonstração do serviço funcionando, usando `dataset_inferencia.csv` (2026-12)
 
 ### **Entregas**
 
