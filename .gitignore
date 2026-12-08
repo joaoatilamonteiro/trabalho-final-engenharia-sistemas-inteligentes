@@ -1,14 +1,17 @@
-# Byte-compiled / optimized / DLL files
+# ==========================================
+# Ambientes Virtuais e Python
+# ==========================================
+.venv/
+venv/
+env/
+ENV/
 __pycache__/
 *.py[cod]
 *$py.class
-
-# Extensões compiladas
 *.so
-
-# Distribuição / empacotamento
 .Python
 build/
+develop-eggs/
 dist/
 downloads/
 eggs/
@@ -19,106 +22,61 @@ parts/
 sdist/
 var/
 wheels/
-share/python-wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-MANIFEST
 
-# Ambientes virtuais
-.env
-.venv
-venv/
-ENV/
-env/
-env.bak/
-venv.bak/
-
-# Arquivos de configuração local
-.local
-.python-version
-
-# Logs
-*.log
-logs/
-
-# Testes
-.coverage
-.coverage.*
-.cache
+# ==========================================
+# Testes e Qualidade de Código
+# ==========================================
 .pytest_cache/
-nosetests.xml
-coverage.xml
-*.cover
-*.py,cover
-.hypothesis/
-
-# Type checking
+.coverage
+htmlcov/
+.tox/
+.nox/
 .mypy_cache/
-.pyre/
-.pytype/
-
-# Lint
 .ruff_cache/
 
-# Jupyter Notebook
-.ipynb_checkpoints/
-
-# IDEs e Editores
-.vscode/
+# ==========================================
+# IDEs e Editores (PyCharm / VS Code)
+# ==========================================
 .idea/
+.vscode/
 *.swp
 *.swo
+*~
 
-# Arquivos do sistema operacional
-.DS_Store
-Thumbs.db
-desktop.ini
+# ==========================================
+# DVC (Data Version Control)
+# ==========================================
+# Arquivos internos locais do DVC (o DVC geralmente gerencia isso, mas garante proteção)
+.dvc/cache
+.dvc/tmp
+.dvc/config.local
+.dvc/state*
 
-# Banco de dados local
-*.sqlite3
-*.db
+# Dados rastreados pelo DVC (NÃO versionar os dados brutos no Git, apenas os .dvc)
+/dados
+/dataset_modelagem.csv
+/dataset_modelagem_gsf.csv
 
-# Arquivos temporários
-tmp/
-temp/
-*.tmp
-
-# Sphinx
-docs/_build/
-
-# PyInstaller
-*.manifest
-*.spec
-
-# pip
-pip-log.txt
-pip-delete-this-directory.txt
-
-# Poetry
-poetry.lock
-
-# Pipenv
-Pipfile.lock
-
-# mkdocs
-/site
-
-# PyCharm
-.idea/
-
-# VS Code
-.vscode/
-
-# Streamlit
-.streamlit/secrets.toml
-
-# Arquivos de ambiente
+# ==========================================
+# Dados Temporários, Modelos e Artefatos
+# ==========================================
+arvore.txt
+*.log
 .env
 .env.*
 !.env.example
 
-# Dados gerados
-*.csv
-arvore.txt
-/dados
+
+# ==========================================
+# Sistema Operacional (Windows / macOS / Linux)
+# ==========================================
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+/dataset_inferencia.csv
+/dataset_colunas.json
