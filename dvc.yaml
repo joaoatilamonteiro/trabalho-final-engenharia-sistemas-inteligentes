@@ -1,0 +1,30 @@
+stages:
+  preparar_dados:
+    cmd: >-
+      python -c "import os, subprocess, sys;
+      cmd = [sys.executable, 'baixar_dados.py'];
+      cmd.append('--pular-download') if os.path.exists('dados/raw') and os.listdir('dados/raw') else None;
+      sys.exit(subprocess.call(cmd))"
+    deps:
+      - baixar_dados.py
+    outs:
+      - dataset_inferencia.csv
+      - dataset_colunas.json
+
+  analise_exploratoria:
+    cmd: >-
+      python -c "import os, subprocess, sys, shutil;
+      os.makedirs('docs/figuras_aed', exist_ok=True);
+      has_jupyter = shutil.which('jupyter') is not None;
+      cmd = ['jupyter', 'nbconvert', '--to', 'notebook', '--execute', '--inplace', 'analise_exploratoria.ipynb'] if has_jupyter else [sys.executable, '-m', 'nbconvert', '--to', 'notebook', '--execute', '--inplace', 'analise_exploratoria.ipynb'];
+      sys.exit(subprocess.call(cmd))"
+    deps:
+      - analise_exploratoria.ipynb
+      - dataset_modelagem.csv
+      - dataset_inferencia.csv
+      - dataset_modelagem_gsf.csv
+      - dataset_colunas.json
+      - dados/ear_mensal.csv
+      - dados/linhas_descartadas.csv
+    outs:
+      - docs/figuras_aed
