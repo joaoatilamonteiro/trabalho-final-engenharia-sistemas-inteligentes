@@ -54,6 +54,10 @@ Saidas:
         extras_mensal.csv          ENA e carga agregadas por mes e subsistema
     ./dataset_modelagem.csv        TABELA PRONTA (pasta acima de dados/), 2015 em diante:
                                    ANEEL + EAR + ENA + carga + PLD
+    ./dataset_inferencia.csv       mes a prever (sem alvo, so id + features)
+    ./dataset_colunas.json         dicionario das colunas (id, alvo, features, descricoes)
+    ./dados/linhas_descartadas.csv linhas com alvo mas features vazias (e o motivo)
+    ./dados/metadados_extracao.json  quando e com que parametros as tabelas foram geradas
     ./dataset_modelagem_gsf.csv    mesma tabela + GSF, so nos meses em que o GSF existe
                                    (1 linha por mes ALVO; features defasadas)
 
@@ -69,7 +73,7 @@ import time
 import urllib.parse
 import urllib.robotparser
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -127,6 +131,37 @@ EXTRAS = {
 
 COLS_EAR = ["id_subsistema", "ear_data", "ear_verif_subsistema_percentual"]
 
+BANDEIRAS_CONHECIDAS = {
+    "Verde",
+    "Amarela",
+    "Vermelha P1",
+    "Vermelha P2",
+    "Escassez Hídrica",
+}
+
+COLS_ID  = ["mes"]
+COLS_ALVO  = ["bandeira", "cobranca"]
+class SchemaInvalido(Exception):
+    """erro de schema invaldio"""
+    pass
+COLS_ENA = {
+    "ena_bruta_regiao_mwmed": "ena_bruta_mwmed_media",
+    "ena_bruta_regiao_percentualmlt": "ena_bruta_pctmlt_media",
+    "ena_armazenavel_regiao_mwmed": "ena_armaz_mwmed_media",
+    "ena_armazenavel_regiao_percentualmlt": "ena_armaz_pctmlt_media",
+}
+
+
+COLS_CARGA = {
+    "val_cargaenergiamwmed": "carga_mwmed_media",
+}
+
+COLS_EAR_RENAME = {
+    "ear_fim": "ear_pct_fim",
+    "ear_media": "ear_pct_media",
+    "ear_min": "ear_pct_min",
+    "ear_var_mes": "ear_pct_var_mes",
+}
 
 # rede: erros classificados, raspagem educada da pagina e relatorio
 class FalhaDownload(Exception):
@@ -571,9 +606,23 @@ def ler_csv(caminho):
 
 def montar_bandeiras(caminho):
     df = ler_csv(caminho)
+    faltam = [c for c in ("DatCompetencia", "NomBandeiraAcionada") if c not in df.columns]
+    if faltam:
+        raise SchemaInvalido(f"ANEEL: colunas ausentes {faltam}. Encontradas: {list(df.columns)}")
     df["mes"] = pd.to_datetime(df["DatCompetencia"]).dt.to_period("M")
     df["bandeira"] = df["NomBandeiraAcionada"].astype(str).str.strip()
     df["cobranca"] = (~df["bandeira"].str.lower().str.contains("verde")).astype(int)
+
+    # um mes com duas bandeiras DIFERENTES e erro; duplicata identica e aceita
+    meses_invalidos = df.groupby("mes")["bandeira"].nunique().loc[lambda s: s > 1]
+    if not meses_invalidos.empty:
+        raise SchemaInvalido(
+            f"ANEEL: meses com bandeiras DIFERENTES: {[str(m) for m in meses_invalidos.index]}")
+
+    desconhecidas = sorted(set(df["bandeira"]) - BANDEIRAS_CONHECIDAS)
+    if desconhecidas:
+        print(f"ATENCAO: bandeiras fora de BANDEIRAS_CONHECIDAS: {desconhecidas}")
+
     df = df.drop_duplicates("mes").sort_values("mes")
     out = df[["mes", "bandeira", "cobranca"]].reset_index(drop=True)
     esperado = pd.period_range(out.mes.min(), out.mes.max(), freq="M")
@@ -589,7 +638,7 @@ def montar_ear_mensal(arquivos):
         d = ler_csv(a)
         faltam = [c for c in COLS_EAR if c not in d.columns]
         if faltam:
-            sys.exit(f"{a.name}: colunas ausentes {faltam}. Encontradas: {list(d.columns)}")
+            raise SchemaInvalido(f"{a.name}: colunas ausentes {faltam}. Foram encontradas só essas {list(d.columns)}")
         partes.append(d[COLS_EAR])
     df = pd.concat(partes, ignore_index=True)
     df["id_subsistema"] = df["id_subsistema"].astype(str).str.strip()  # 'N ' e 'S ' vem com espaco
@@ -639,30 +688,37 @@ def montar_extra_mensal(nome, arquivos):
     df = df.dropna(subset=[c_data])
     df["_sub"] = df[c_sub].astype(str).str.strip() if c_sub else "SIN"
 
-    numericas = []
-    for c in df.columns:
-        if c in (c_data, c_sub, "_sub") or c.lower().startswith(("nom_", "id_", "cod_")):
-            continue
-        s = df[c]
-        if s.dtype == object:
-            s = pd.to_numeric(s.astype(str).str.replace(",", ".", regex=False), errors="coerce")
-        if pd.api.types.is_numeric_dtype(s) and s.notna().mean() > 0.8:
-            df[c] = s
-            numericas.append(c)
-    if not numericas:
-        print(f"   [aviso] {nome}: nenhuma coluna numerica detectada; ignorando.")
-        return None
+    if nome.lower()=="ena":
+        mapa_colunas = COLS_ENA
+    elif nome.lower() == "carga":
+        mapa_colunas = COLS_CARGA
+
+    else:
+        raise SchemaInvalido(f"dataset desconhecido:{nome}")
+
+    faltam = [c for c in mapa_colunas if c not in df.columns]
+    if faltam:
+        raise SchemaInvalido(f"{nome}: colunas ausentes {faltam}")
+    numericas = list(mapa_colunas.keys())
+
+    for c in numericas:
+        df[c] = pd.to_numeric(df[c].astype(str).str.replace(",",".", regex=False), errors="coerce")
+
 
     df["mes"] = df[c_data].dt.to_period("M")
-    mensal = df.groupby(["mes", "_sub"])[numericas].mean()
+    mensal = (df.groupby(["mes", "_sub"])[numericas].mean())
 
     # o ultimo mes dos dados e descartado se estiver incompleto
     ultima = df[c_data].max()
+
     if ultima < (ultima.to_period("M").end_time.normalize()):
         mensal = mensal.drop(index=ultima.to_period("M"), level="mes", errors="ignore")
 
     wide = mensal.unstack("_sub")
-    wide.columns = [f"{nome}_{re.sub(r'^(val_|ena_)', '', c.lower())}_{s}" for c, s in wide.columns]
+    wide.columns = [
+        f"{mapa_colunas[col]}_{sub}"
+        for col, sub in wide.columns
+    ]
     return wide
 
 
@@ -706,8 +762,8 @@ def montar_pld_mensal(arquivos):
     df["_v"] = v
     df = df.dropna(subset=["mes", "_v"]).drop_duplicates(["mes", "_sub"], keep="last")
     wide = df.pivot(index="mes", columns="_sub", values="_v")
-    wide.columns = [f"pld_{c}" for c in wide.columns]
-    wide["pld_medio"] = wide.mean(axis=1)
+    wide.columns = [f"pld_rsmwh_{c}" for c in wide.columns]
+    wide["pld_rsmwh_medio"] = wide.mean(axis=1)
     return wide.sort_index()
 
 
@@ -741,7 +797,12 @@ def montar_dataset(bandeiras, ear, extras, gsf=None, gsf_lag=2):
     ear_ok = ear[ear["completo"]]
     wide = ear_ok.pivot(index="mes", columns="id_subsistema",
                         values=["ear_fim", "ear_media", "ear_min", "ear_var_mes"])
-    wide.columns = [f"{m}_{s}" for m, s in wide.columns]
+
+    wide.columns = [
+        f"{COLS_EAR_RENAME[m]}_{s}"
+        for m, s in wide.columns
+    ]
+
     if extras:
         wide = pd.concat([wide] + extras, axis=1)
 
@@ -759,6 +820,76 @@ def montar_dataset(bandeiras, ear, extras, gsf=None, gsf_lag=2):
     out["mes_do_ano"] = out["mes"].dt.month
     out["mes"] = out["mes"].astype(str)
     return out
+
+_SUBN = {"N": "Norte", "NE": "Nordeste", "S": "Sul", "SE": "Sudeste/Centro-Oeste"}
+_GRANDEZAS = [
+    ("ear_pct_fim", "EAR no ultimo dia do mes (%)"),
+    ("ear_pct_media", "EAR media do mes (%)"),
+    ("ear_pct_min", "EAR minima do mes (%)"),
+    ("ear_pct_var_mes", "variacao da EAR no mes (pontos percentuais)"),
+    ("ena_bruta_mwmed", "ENA bruta media (MWmed)"),
+    ("ena_bruta_pctmlt", "ENA bruta media (% da MLT)"),
+    ("ena_armaz_mwmed", "ENA armazenavel media (MWmed)"),
+    ("ena_armaz_pctmlt", "ENA armazenavel media (% da MLT)"),
+    ("carga_mwmed", "carga de energia media (MWmed)"),
+    ("pld_rsmwh", "PLD medio (R$/MWh)"),
+]
+
+
+def descrever(col):
+    """Texto do dicionario para uma coluna de feature."""
+    if col == "mes_do_ano":
+        return "Mes do ano do mes-alvo (1 a 12); captura a sazonalidade"
+    m = re.fullmatch(r"(.+)_m(\d+)", col)
+    base, lag = (m.group(1), int(m.group(2))) if m else (col, 0)
+    quando = f"M-{lag}" if lag else "mes-alvo"
+    if base in ("bandeira", "cobranca"):
+        return f"{base.capitalize()} do mes {quando}"
+    if base == "gsf_aprox_sin":
+        return f"GSF aproximado do SIN (geracao / garantia fisica do MRE), do mes {quando}"
+    for pref, texto in _GRANDEZAS:
+        if base.startswith(pref + "_"):
+            suf = base[len(pref) + 1:].split("_")[-1]
+            if suf == "medio":
+                return f"{texto} - media dos submercados, do mes {quando}"
+            if suf in _SUBN:
+                return f"{texto} - {_SUBN[suf]}, do mes {quando}"
+    return f"Feature {col} (mes {quando})"
+
+
+def montar_colunas(feats, feats_gsf):
+    """Dicionario das colunas (vai para dataset_colunas.json)."""
+    todas = list(feats) + list(feats_gsf)
+    return {
+        "id": list(COLS_ID),
+        "alvo": list(COLS_ALVO),
+        "features": list(feats),
+        "features_extras_gsf": list(feats_gsf),
+        "proibidas_como_feature": COLS_ID + COLS_ALVO,
+        "descricoes": {c: descrever(c) for c in todas},
+    }
+
+
+def separar_treino_inferencia(ds, feats):
+    """treino = com alvo e features completas; inferencia = sem alvo (so id + features);
+    descartadas = com alvo mas alguma feature vazia."""
+    feats = list(feats)
+    candidatos = ds[ds["cobranca"].notna()].copy()
+    mascara = candidatos[feats].isna().any(axis=1)
+
+    descartadas = candidatos.loc[mascara, COLS_ID + COLS_ALVO].copy()
+    descartadas["motivo"] = candidatos.loc[mascara, feats].isna().apply(
+        lambda r: ";".join(r.index[r.values][:4]) + ("..." if r.sum() > 4 else ""), axis=1)
+
+    treino = candidatos[~mascara].copy()
+    treino["cobranca"] = treino["cobranca"].astype(int)
+
+    inferencia = ds.loc[ds["cobranca"].isna(), COLS_ID + feats].copy()
+    if inferencia[feats].isna().any().any():
+        print("ATENCAO: a linha de inferencia tem features vazias; confira os dados mais recentes.")
+
+    return (treino.reset_index(drop=True), inferencia.reset_index(drop=True),
+            descartadas.reset_index(drop=True))
 
 
 def _cobertura(nome, wide):
@@ -813,6 +944,8 @@ def main():
             continue
         try:
             w = montar_extra_mensal(n, arqs)
+        except SchemaInvalido:
+            raise
         except Exception as e:                       # um extra com problema nao derruba o resto
             print(f"[aviso] {n.upper()} ignorado: {e}")
             continue
@@ -833,6 +966,8 @@ def main():
     if f_gsf:
         try:
             gsf = montar_gsf_mensal(f_gsf)
+        except SchemaInvalido:
+            raise
         except Exception as e:
             print(f"[aviso] GSF ignorado: {e}")
 
@@ -850,18 +985,44 @@ def main():
         gsf.reset_index().assign(mes=lambda d: d["mes"].astype(str)).to_csv(
             dest / "gsf_mensal.csv", index=False)
 
-    saida_ds = dest.parent / "dataset_modelagem.csv"     # pasta acima de dados/
-    ds.to_csv(saida_ds, index=False)
+    saida_ds = dest.parent / "dataset_modelagem.csv"
 
-    saida_gsf = None
-    ds_gsf = None
+    feats = [c for c in ds.columns if c not in (COLS_ID + COLS_ALVO)]
+    treino, inferencia, descartadas = separar_treino_inferencia(ds, feats)
+    colunas = montar_colunas(feats, col_gsf)
+
+    with open(dest.parent / "dataset_colunas.json", "w", encoding="utf-8") as f:
+        json.dump(colunas, f, ensure_ascii=False, indent=2)
+
+    treino.to_csv(saida_ds, index=False)
+    saida_inf = dest.parent / "dataset_inferencia.csv"
+    inferencia.to_csv(saida_inf, index=False)
+    descartadas.to_csv(dest / "linhas_descartadas.csv", index=False)
+
+    # tabela com GSF: so linhas rotuladas e completas; o arquivo SEMPRE existe
+    # (so com cabecalho se nao houver GSF), para o DVC nao acusar saida ausente
+    saida_gsf = dest.parent / "dataset_modelagem_gsf.csv"
     if col_gsf:
-        ds_gsf = ds_full[ds_full[col_gsf[0]].notna()]
-        saida_gsf = dest.parent / "dataset_modelagem_gsf.csv"
-        ds_gsf.to_csv(saida_gsf, index=False)
+        ds_gsf, _, _ = separar_treino_inferencia(ds_full, feats + col_gsf)
+    else:
+        ds_gsf = treino.iloc[0:0]
+    ds_gsf.to_csv(saida_gsf, index=False)
 
-    treino = ds.dropna(subset=["cobranca"])
-    feats = [c for c in ds.columns if "_m1" in c and c not in ("bandeira_m1", "cobranca_m1")]
+    arquivos_raw = [p for p in (dest / "raw").rglob("*") if p.is_file()]
+    raw_atualizado = (datetime.fromtimestamp(max(p.stat().st_mtime for p in arquivos_raw)).date().isoformat()
+                      if arquivos_raw else None)
+    meta = {
+        "dataset_gerado_em": datetime.now().isoformat(timespec="seconds"),
+        "raw_atualizado_em": raw_atualizado,
+        "ano_fim": a.ano_fim,
+        "n_treino": int(len(treino)),
+        "n_descartadas": int(len(descartadas)),
+        "mes_a_prever": inferencia["mes"].iloc[0] if len(inferencia) else None,
+        "ultimo_mes_com_bandeira": str(band.mes.max()),
+    }
+    (dest / "metadados_extracao.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
     print("\n=== RESUMO ===")
     print(f"Bandeiras: {len(band)} meses ({band.mes.min()} a {band.mes.max()})")
     print(f"EAR: {ear['mes'].min()} a {ear['mes'].max()}")
@@ -870,24 +1031,26 @@ def main():
         print(_cobertura("PLD", pld))
     if gsf is not None:
         print(_cobertura("GSF (calculado)", gsf))
-    print(f"Tabela principal: {len(ds)} linhas, {len(feats)} features do mes anterior, "
-          f"{len(treino)} linhas com alvo")
+    print(f"Tabela principal: {len(treino)} linhas de treino, {len(descartadas)} descartadas, "
+          f"{len(inferencia)} de inferencia, {len(feats)} features")
     pior = treino[feats].isna().mean().sort_values(ascending=False)
     if len(pior) and pior.iloc[0] > 0.05:
         print("Colunas com mais de 5% de vazios (confira):")
         print(pior[pior > 0.05].round(2).to_string())
-    if ds_gsf is not None:
-        alvo_gsf = ds_gsf["cobranca"].notna().sum()
+    if col_gsf and len(ds_gsf):
+        alvo_gsf = len(ds_gsf)
         print(f"Tabela com GSF (lag {a.gsf_lag}): {len(ds_gsf)} linhas, {alvo_gsf} com alvo "
               f"({ds_gsf['mes'].min()} a {ds_gsf['mes'].max()})")
         if alvo_gsf < 40:
             print("   ATENCAO: poucos meses com GSF; use so como experimento secundario.")
-    print(f"Mes a prever: {ds.iloc[-1]['mes']} (sem alvo, so features)")
+    print(f"Mes a prever: {meta['mes_a_prever']} (sem alvo, so features)")
     print(f"Pasta com todos os arquivos: {dest.resolve()}")
     print(f"Tabela pronta: {saida_ds.resolve()}")
-    if saida_gsf:
-        print(f"Tabela com GSF: {saida_gsf.resolve()}")
+    print(f"Tabela com GSF: {saida_gsf.resolve()}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SchemaInvalido as e:
+        sys.exit(str(e))
