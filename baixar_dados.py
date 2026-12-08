@@ -1,70 +1,48 @@
-#!/usr/bin/env python3
 """
-Modulo 1 (dados) - Previsao da bandeira tarifaria.
+Modulo 1 (dados) - Previsao da Bandeira Tarifaria (CK0444).
 
-Baixa TODOS os datasets do projeto e monta a tabela de modelagem.
+Baixa os dados abertos (ANEEL, ONS e CCEE), aplica o recorte metodologico e
+monta as tabelas prontas para modelagem, inferencia e analise exploratoria.
 
-  ANEEL  - acionamento das bandeiras (alvo) + os demais arquivos do conjunto
-           (valores adicionais homologados, conta bandeira)
-  ONS    - EAR diaria por subsistema, 2015 ate o ano atual
-  ONS    - ENA diaria por subsistema (afluencia: agua que chega aos reservatorios)
-  ONS    - carga de energia diaria
-  CCEE   - PLD media mensal por submercado (preco da energia no curto prazo)
-  CCEE   - geracao horaria por submercado -> GSF aproximado (ver nota abaixo)
+Fontes:
+  - ANEEL: Acionamento das bandeiras tarifarias (variavel-alvo) [ODbL]
+  - ONS:   EAR, ENA e carga de energia diarias por subsistema [CC-BY 4.0]
+  - CCEE:  PLD medio mensal e geracao horaria MRE (calculo do GSF) [CC-BY 4.0]
+
+Racional do Recorte dos Dados:
+  1. Janela temporal (2015 em diante): descarta historico anterior a 2015 (ex.: PLD
+     desde 2001), alinhando a base ao inicio oficial do sistema de bandeiras da ANEEL.
+  2. Prevencao de vazamento temporal (defasagem): cada linha representa um mes-alvo M
+     com features estritamente de M-1 (e M-gsf_lag para o GSF, devido ao atraso de
+     contabilizacao da CCEE).
+  3. Descarte de meses incompletos: meses correntes ainda sem todos os dias fechados
+     no ONS sao removidos antes da agregacao para nao distorcer medias e valores finais.
+  4. Completude sem imputacao artificial: meses iniciais sem historico anterior para
+     calcular defasagens ou variacao mensal da EAR sao removidos do treino e registrados
+     em dados/linhas_descartadas.csv.
+  5. Isolamento do GSF: como os dados horarios da CCEE cobrem apenas anos recentes, o GSF
+     fica em dataset_modelagem_gsf.csv para nao truncar a serie principal (2015+) em
+     dataset_modelagem.csv.
 
 Uso:
-    pip install pandas requests
-    python baixar_dados.py                  # baixa tudo e monta as tabelas
-    python baixar_dados.py --sem-extras     # so ANEEL + EAR (versao minima)
-    python baixar_dados.py --sem-gsf        # tudo, menos o GSF
-    python baixar_dados.py --gsf-lag 3      # GSF defasado em 3 meses (padrao: 2)
-    python baixar_dados.py --pular-download # remonta a partir de dados/raw
-
-ROBUSTEZ DOS DOWNLOADS
-  - Erros sao classificados: bloqueado (403), nao_encontrado (404), limite (429),
-    servidor (5xx), rede, conteudo (veio HTML em vez de CSV) e robots.
-    So 5xx, 429 e falhas de rede sao repetidos (com espera crescente); 403 e 404 nao.
-  - CCEE: tenta 1) link direto, 2) link lido da pagina publica do conjunto (raspagem),
-    3) datastore dump. Respeita o robots.txt, espera 1s entre pedidos e, depois do
-    primeiro 403 de um servidor, para de insistir nele. O script NAO tenta burlar
-    bloqueios (sem disfarce de navegador, proxies ou captcha).
-  - Se um download falhar mas existir copia local, usa a copia e avisa.
-  - Se a CCEE bloquear, o script imprime os links: baixe pelo navegador, salve em
-    dados/raw/pld/ ou dados/raw/gsf/ e rode com --pular-download.
-  - Arquivos invalidos (HTML salvo como .csv, colunas inesperadas) sao ignorados com aviso.
-  - dados/relatorio_download.json registra o que foi tentado e o resultado.
-
-NOTA sobre o GSF: a CCEE nao publica a serie do GSF pronta. Aqui ele e CALCULADO
-como  soma(GERACAO_MRE) / soma(GARANTIA_FISICA_SAZONALIZADA_MRE)  por mes, a partir
-da geracao horaria por submercado. E uma aproximacao do fator de ajuste do MRE, e
-esses arquivos so existem para poucos anos (nao desde 2015). Por isso o GSF fica
-em uma tabela separada. A CCEE contabiliza com atraso: confira a data de
-atualizacao dos arquivos e ajuste --gsf-lag.
+    python baixar_dados.py                  # executa o pipeline completo
+    python baixar_dados.py --sem-extras     # apenas ANEEL + EAR
+    python baixar_dados.py --sem-gsf        # tudo, exceto GSF
+    python baixar_dados.py --gsf-lag 3      # ajusta defasagem do GSF (padrao: 2)
+    python baixar_dados.py --pular-download # remonta tabelas a partir de dados/raw
 
 Saidas:
-    ./dados/                       PASTA com todos os arquivos
-        raw/aneel/*.csv
-        raw/ear/*.csv
-        raw/ena/*.csv
-        raw/carga/*.csv
-        raw/pld/*.csv
-        raw/gsf/*.csv
-        bandeiras_mensal.csv
-        ear_mensal.csv
-        extras_mensal.csv          ENA e carga agregadas por mes e subsistema
-    ./dataset_modelagem.csv        TABELA PRONTA (pasta acima de dados/), 2015 em diante:
-                                   ANEEL + EAR + ENA + carga + PLD
-    ./dataset_inferencia.csv       mes a prever (sem alvo, so id + features)
-    ./dataset_colunas.json         dicionario das colunas (id, alvo, features, descricoes)
-    ./dados/linhas_descartadas.csv linhas com alvo mas features vazias (e o motivo)
-    ./dados/metadados_extracao.json  quando e com que parametros as tabelas foram geradas
-    ./dataset_modelagem_gsf.csv    mesma tabela + GSF, so nos meses em que o GSF existe
-                                   (1 linha por mes ALVO; features defasadas)
-
-Fontes (citar no README): ANEEL Dados Abertos (licenca ODbL);
-ONS Dados Abertos (Creative Commons Atribuicao, CC-BY 4.0);
-CCEE Dados Abertos (CC-BY 4.0).
+    ./dataset_modelagem.csv          Tabela principal de treino (2015+, sem GSF)
+    ./dataset_modelagem_gsf.csv      Tabela secundaria com GSF (janela recente)
+    ./dataset_inferencia.csv         Mes seguinte a prever (apenas id + features)
+    ./dataset_colunas.json           Dicionario de colunas, tipos e descricoes
+    ./dados/raw/<fonte>/*.csv        Arquivos brutos baixados
+    ./dados/*_mensal.csv             Series intermediarias agregadas por mes
+    ./dados/linhas_descartadas.csv   Registros excluidos por falta de features e motivo
+    ./dados/metadados_extracao.json  Parametros e carimbo temporal da execucao
+    ./dados/relatorio_download.json  Log de status das requisicoes e copias locais
 """
+
 import argparse
 import json
 import re
