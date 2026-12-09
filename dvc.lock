@@ -100,13 +100,13 @@ stages:
       size: 88142
     - path: pipeline_modelos
       hash: md5
-      md5: 532944323f16371b065ef5f045dec9f9.dir
-      size: 2380
+      md5: 06e7c7e01560499c4e182d7804c53699.dir
+      size: 2448
       nfiles: 2
     - path: treinar_modelos.py
       hash: md5
-      md5: fd315c4ecf12c2bde72d0c30a24ddb2d
-      size: 16255
+      md5: 13b55cdfebe8291394f6c22f8d88e895
+      size: 16633
     outs:
     - path: dados/processados/dicionario_modelo.json
       hash: md5
@@ -132,3 +132,28 @@ stages:
       hash: md5
       md5: fa4db8a2d9eaa6f073ff3b6d53dc2949
       size: 292
+  testar_api:
+    cmd: python -m pytest tests/test_api.py -q
+    deps:
+    - path: api.py
+      hash: md5
+      md5: 2cec4e0d8c9b761936175cd596b361bc
+      size: 2696
+    - path: pipeline_modelos
+      hash: md5
+      md5: 06e7c7e01560499c4e182d7804c53699.dir
+      size: 2448
+      nfiles: 2
+    - path: servico
+      hash: md5
+      md5: 505ddbfd2610e6967b9005b127a9fbfe.dir
+      size: 3286
+      nfiles: 3
+    - path: tests/test_api.py
+      hash: md5
+      md5: dccfa9ae45ff7149188d5de623a09d4c
+      size: 3139
+    - path: treinar_modelos.py
+      hash: md5
+      md5: 13b55cdfebe8291394f6c22f8d88e895
+      size: 16633

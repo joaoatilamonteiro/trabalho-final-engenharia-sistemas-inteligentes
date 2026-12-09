@@ -48,3 +48,11 @@ stages:
       - relatorios/modelos/metricas_campeao.json
       - relatorios/modelos/matriz_confusao_campeao.png
       - relatorios/modelos/predicao_inferencia.json
+  testar_api:
+    cmd: python -m pytest tests/test_api.py -q
+    deps:
+      - api.py
+      - servico
+      - tests/test_api.py
+      - treinar_modelos.py
+      - pipeline_modelos
