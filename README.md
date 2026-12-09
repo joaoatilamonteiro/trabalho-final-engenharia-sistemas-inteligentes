@@ -87,6 +87,29 @@ python -m pytest tests -v
 
 Os testes de unidade rodam sem dados. Os testes das tabelas são pulados se os arquivos ainda não existirem.
 
+# **Como Rodar os Módulos 2 e 3**
+
+Na raiz do repositório:
+
+```
+python treinar_modelos.py            # Módulo 2: gera modelos/modelo_campeao.joblib (ou use dvc pull)
+uvicorn api:app --port 8000          # Módulo 3: sobe a API (documentação em /docs)
+python demonstrar_servico.py         # em outro terminal
+pytest tests/test_api.py -v
+```
+
+| Endpoint | Entrada | Saída |
+|---|---|---|
+| `GET /health` | nada | estado do serviço e se o modelo foi carregado |
+| `GET /modelo/info` | nada | metadados, features e métricas (campeão e baseline) |
+| `POST /prever` | `{"identificador": opcional, "features": {44 campos}}` | bandeira, cobrança e probabilidades |
+| `POST /prever/lote` | `{"itens": [até 100 requisições]}` | lista de previsões |
+| `GET /demonstracao` | nada | previsão de 2026-12 comparada com a ANEEL |
+
+Entrada inválida responde 422; modelo ausente responde 503. `Escassez Hídrica` é aceita em `bandeira_m1` e tratada como Vermelha P2.
+
+**Limitação:** no teste temporal, o F1 macro do campeão fica abaixo do baseline (repetir a bandeira anterior). Acertar um mês na demonstração não mede a qualidade do modelo.
+
 # **Fontes de Dados e Licenças**
 
 * **ANEEL Dados Abertos** — Acionamento das bandeiras tarifárias (Licença ODbL)  
@@ -249,13 +272,13 @@ Checklist de acordo com as etapas da especificação do trabalho (`docs/Trabalho
 
 ### **Módulo 3: Serviço**
 
-- [ ] Criar a API que encapsula o binário do modelo
-- [ ] Definir e documentar os endpoints (entrada e saída)
-- [ ] Preparar a demonstração do serviço funcionando, usando `dataset_inferencia.csv` (2026-12)
+- [x] Criar a API que encapsula o binário do modelo
+- [x] Definir e documentar os endpoints (entrada e saída)
+- [x] Preparar a demonstração do serviço funcionando, usando `dataset_inferencia.csv` (2026-12)
 
 ### **Entregas**
 
-- [ ] Atualizar o `requirements.txt` com as dependências de modelagem e da API
-- [ ] Atualizar este README com como rodar os módulos 2 e 3
+- [x] Atualizar o `requirements.txt` com as dependências de modelagem e da API
+- [x] Atualizar este README com como rodar os módulos 2 e 3
 - [ ] Enviar o código-fonte pelo SIGAA (líder do grupo) até **08/12/2026**
 - [ ] Apresentação e demonstração com arguição oral até **10/12/2026**
